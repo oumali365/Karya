@@ -5522,7 +5522,7 @@ BEGIN
 END $$;
 
 -- 12.9 Default privileges hardening (0010: prevent implicit PUBLIC EXECUTE on future functions)
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
+ALTER DEFAULT PRIVILEGES
     REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 
 COMMIT;
