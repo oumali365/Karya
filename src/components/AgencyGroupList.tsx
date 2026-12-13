@@ -2,12 +2,12 @@ import React, { useEffect, useId, useState } from 'react';
 import {
   Award,
   BadgeCheck,
-  Building2,
   ChevronDown,
   MapPin,
   ShieldCheck,
   Star,
 } from 'lucide-react';
+import { AgencyLogoBadge } from './AgencyLogoBadge';
 import { getCityLabelAr } from '../lib/supabase';
 import {
   formatCarsCountAr,
@@ -95,16 +95,12 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
               }`}
             >
               <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
-                <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                    isOpen
-                      ? 'bg-[var(--karya-primary)] text-white shadow-xs'
-                      : 'bg-[var(--karya-bg)] text-[var(--karya-primary)] border border-[var(--karya-border)]/80'
-                  }`}
-                  aria-hidden="true"
-                >
-                  <Building2 className="w-[18px] h-[18px]" />
-                </div>
+                <AgencyLogoBadge
+                  logoUrl={group.agencyLogoUrl}
+                  agencyName={group.agencyName}
+                  size="md"
+                  isActive={isOpen}
+                />
 
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">

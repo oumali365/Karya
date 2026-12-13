@@ -17,6 +17,7 @@ import {
   TrendingDown,
 } from 'lucide-react';
 import { CarImage } from './CarImage';
+import { AgencyLogoBadge } from './AgencyLogoBadge';
 import {
   DEFAULT_PLATFORM_SETTINGS,
   formatDaysAr,
@@ -155,7 +156,14 @@ export const CarOfferCard: React.FC<CarOfferCardProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-1 text-[var(--karya-text-muted)] font-semibold truncate">
+            <span className="inline-flex items-center gap-1.5 text-[var(--karya-text-muted)] font-semibold truncate">
+              {car.agency_logo_url && (
+                <AgencyLogoBadge
+                  logoUrl={car.agency_logo_url}
+                  agencyName={car.agency_name}
+                  size="xs"
+                />
+              )}
               <span className="truncate">{car.agency_name}</span>
               {car.agency_trusted_badge && (
                 <BadgeCheck

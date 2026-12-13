@@ -92,6 +92,7 @@ export interface CarOffer {
   agency_id: string;
   catalog_id?: string | null;
   agency_name: string;
+  agency_logo_url?: string | null;
   agency_phone?: string;
   agency_verified?: boolean;
   agency_trusted_badge?: boolean;
@@ -154,6 +155,64 @@ export interface CreatedBooking {
   customer_access_token?: string;
 }
 
+export interface BookingVoucherData {
+  booking_id: string;
+  booking_code: string;
+  status: BookingStatus;
+  agency_id: string;
+  agency_name: string;
+  agency_logo_url: string | null;
+  agency_verified: boolean;
+  agency_trusted_badge: boolean;
+  agency_city: string;
+  car_label: string;
+  car_model_year: number | null;
+  car_fuel_type?: FuelType | null;
+  car_transmission?: TransmissionType | null;
+  days: number;
+  daily_price: number;
+  total_amount: number;
+  commission_amount: number;
+  agency_payout_amount: number;
+  deposit_amount: number;
+  min_license_years_required: number;
+  delivery_at: string;
+  return_at?: string | null;
+  pickup_location?: string | null;
+  rental_terms_snapshot?: string | null;
+  payment_verified_at: string;
+  voucher_verified_count: number;
+  voucher_last_verified_at?: string | null;
+  qr_token: string;
+}
+
+export interface AgencyVoucherVerificationResult {
+  eligible: boolean;
+  booking_id: string;
+  booking_code: string;
+  status: BookingStatus;
+  car_label: string;
+  car_model_year: number | null;
+  days: number;
+  daily_price: number;
+  total_amount: number;
+  commission_amount: number;
+  agency_payout_amount: number;
+  deposit_amount: number;
+  min_license_years_required: number;
+  delivery_at: string;
+  return_at?: string | null;
+  pickup_location?: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  pii_masked: boolean;
+  agency_id: string;
+  agency_name: string;
+  agency_logo_url: string | null;
+  voucher_verified_count: number;
+  voucher_last_verified_at: string;
+}
+
 export interface AgencyProfile {
   id: string;
   owner_id?: string | null;
@@ -162,6 +221,7 @@ export interface AgencyProfile {
   whatsapp_phone?: string | null;
   city: string;
   address?: string | null;
+  logo_url?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   bank_name?: string | null;

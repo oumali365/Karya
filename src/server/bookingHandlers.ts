@@ -13,9 +13,18 @@ import {
   isValidCustomerAccessTokenFormat,
   sanitizeDatabaseErrorMessage,
   timingSafeHexEqual,
+  verifyCsrfProtection,
   verifyStrictBookingCsrf,
 } from './security.ts';
 import { getSupabaseServiceClient } from './supabaseAdmin.ts';
+import { resolveAgencyLogoDisplayUrl } from '../lib/agencyLogo.ts';
+import { isBookingVoucherEligible } from '../lib/bookingVoucher.ts';
+import { createBookingVoucherQrToken } from './voucherSigning.ts';
+
+function getBookingVoucherSupabaseBaseUrl(): string | null {
+  const raw = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  return raw || null;
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BOOKING_CODE_RE = /^KRY-[A-Z0-9]{4,12}$/;
@@ -479,3 +488,177 @@ export async function handleReceiptSubmit(
     });
   }
 }
+
+export async function handleBookingVoucher(
+  req: ApiRequest,
+  res: ApiResponse,
+) {
+  const correlationId = getCorrelationId(req, res);
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
+  }
+
+  const clientIp = getClientIp(req);
+  const rl = await checkRateLimit(`booking-voucher:${clientIp}`, 30, 10 * 60 * 1000);
+  if (rl.unavailable) {
+    return res.status(503).json({
+      ok: false,
+      error: 'الخدمة غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+      correlationId,
+    });
+  }
+  if (!rl.allowed) {
+    return res.status(429).json({
+      ok: false,
+      error: `محاولات كثيرة متتالية. يرجى الانتظار ${rl.retryAfterSec} ثانية.`,
+      correlationId,
+    });
+  }
+
+  if (!verifyCsrfProtection(req)) {
+    return res.status(403).json({
+      ok: false,
+      error: 'طلب غير موثق المصدر.',
+      correlationId,
+    });
+  }
+
+  const body = parseJsonBody<{
+    bookingCode?: unknown;
+    customerPhone?: unknown;
+  }>(req);
+
+  const bookingCode =
+    typeof body.bookingCode === 'string' ? body.bookingCode.trim().toUpperCase() : '';
+  const customerPhone =
+    typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+  const phoneDigits = customerPhone.replace(/[^0-9]/g, '');
+
+  if (!BOOKING_CODE_RE.test(bookingCode)) {
+    return res.status(400).json({
+      ok: false,
+      error: 'رمز الحجز غير صالح.',
+      correlationId,
+    });
+  }
+
+  const bearerToken = extractBearerToken(req);
+  const hasValidBearer = isValidCustomerAccessTokenFormat(bearerToken);
+  const hasValidPhone = phoneDigits.length >= 8 && phoneDigits.length <= 15;
+
+  if (!hasValidBearer && !hasValidPhone) {
+    return res.status(401).json({
+      ok: false,
+      error: 'يرجى التحقق برمز التتبع أو رقم الهاتف المرتبط بالحجز.',
+      correlationId,
+    });
+  }
+
+  const supabase = getSupabaseServiceClient();
+  if (!supabase) {
+    return res.status(503).json({
+      ok: false,
+      notConfigured: true,
+      error: 'متغيرات الخادم SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY غير مضبوطة بعد.',
+      correlationId,
+    });
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('get_booking_voucher_for_customer_v1', {
+      p_booking_code: bookingCode,
+      p_customer_phone: hasValidPhone ? customerPhone : null,
+      p_customer_access_token_hash: hasValidBearer ? hashCustomerAccessToken(bearerToken) : null,
+    });
+
+    if (error) {
+      const msg = error.message || '';
+      const isStatusRejected = msg.includes('بعد تأكيد العربون');
+      const isOwnershipOrNotFound =
+        msg.includes('ملكية') || msg.includes('العثور');
+      return res.status(isStatusRejected ? 409 : isOwnershipOrNotFound ? 403 : 400).json({
+        ok: false,
+        error: sanitizeDatabaseErrorMessage(msg, 'تعذر تحميل بطاقة الحجز الموثّقة.'),
+        correlationId,
+      });
+    }
+
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return res.status(404).json({
+        ok: false,
+        error: 'تعذر العثور على بطاقة الحجز المطلوبة.',
+        correlationId,
+      });
+    }
+
+    const row = data as Record<string, any>;
+    const dbBookingId = typeof row.booking_id === 'string' ? row.booking_id.trim() : '';
+    const dbBookingCode =
+      typeof row.booking_code === 'string' ? row.booking_code.trim().toUpperCase() : '';
+    const dbAgencyId = typeof row.agency_id === 'string' ? row.agency_id.trim() : '';
+
+    if (
+      !UUID_RE.test(dbBookingId) ||
+      !BOOKING_CODE_RE.test(dbBookingCode) ||
+      !UUID_RE.test(dbAgencyId) ||
+      !isBookingVoucherEligible(row.status)
+    ) {
+      return res.status(409).json({
+        ok: false,
+        error: 'بطاقة الحجز غير مؤهلة للإصدار في حالتها الحالية.',
+        correlationId,
+      });
+    }
+
+    const qrToken = createBookingVoucherQrToken(dbBookingId, dbBookingCode, dbAgencyId);
+    const agencyLogoUrl = resolveAgencyLogoDisplayUrl(
+      row.agency_logo_url,
+      getBookingVoucherSupabaseBaseUrl(),
+    );
+
+    return res.json({
+      ok: true,
+      voucher: {
+        booking_id: dbBookingId,
+        booking_code: dbBookingCode,
+        status: row.status,
+        agency_id: dbAgencyId,
+        agency_name: String(row.agency_name || 'وكالة معتمدة'),
+        agency_logo_url: agencyLogoUrl,
+        agency_verified: Boolean(row.agency_verified),
+        agency_trusted_badge: Boolean(row.agency_trusted_badge),
+        agency_city: String(row.agency_city || 'Casablanca'),
+        car_label: String(row.car_label || 'سيارة مكراة'),
+        car_model_year:
+          row.car_model_year === null || row.car_model_year === undefined
+            ? null
+            : Number(row.car_model_year),
+        car_fuel_type: row.car_fuel_type ?? null,
+        car_transmission: row.car_transmission ?? null,
+        days: Number(row.days),
+        daily_price: Number(row.daily_price),
+        total_amount: Number(row.total_amount),
+        commission_amount: Number(row.commission_amount),
+        agency_payout_amount: Number(row.agency_payout_amount),
+        deposit_amount: Number(row.deposit_amount ?? 0),
+        min_license_years_required: Number(row.min_license_years_required ?? 2),
+        delivery_at: String(row.delivery_at),
+        return_at: row.return_at ?? null,
+        pickup_location: row.pickup_location ?? null,
+        rental_terms_snapshot: row.rental_terms_snapshot ?? null,
+        payment_verified_at: String(row.payment_verified_at || row.delivery_at),
+        voucher_verified_count: Number(row.voucher_verified_count ?? 0),
+        voucher_last_verified_at: row.voucher_last_verified_at ?? null,
+        qr_token: qrToken,
+      },
+      correlationId,
+    });
+  } catch {
+    return res.status(500).json({
+      ok: false,
+      error: 'تعذر إصدار بطاقة الحجز الموثّقة حالياً.',
+      correlationId,
+    });
+  }
+}
+

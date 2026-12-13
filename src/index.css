@@ -204,3 +204,32 @@
   }
 }
 
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+
+  .karya-voucher-print-area,
+  .karya-voucher-print-area * {
+    visibility: visible !important;
+  }
+
+  .karya-voucher-print-area {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 16px !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  .karya-voucher-no-print {
+    display: none !important;
+  }
+}
+
+

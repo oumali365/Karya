@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   getClientIp,
   getCorrelationId,
@@ -20,6 +21,28 @@ import {
   verifySignedToken,
 } from './security.ts';
 import { getSupabaseServiceClient } from './supabaseAdmin.ts';
+import {
+  AGENCY_LOGO_BUCKET,
+  AGENCY_LOGO_MAX_BYTES,
+  getAgencyLogoExtensionForMime,
+  isValidAgencyLogoStoragePath,
+  resolveAgencyLogoDisplayUrl,
+} from '../lib/agencyLogo.ts';
+import { normalizeVoucherLookupInput } from '../lib/bookingVoucher.ts';
+import { verifyBookingVoucherQrToken } from './voucherSigning.ts';
+
+const VOUCHER_ACTIVE_PII_STATUSES = new Set([
+  'payment_verified',
+  'confirmed',
+  'ready_for_pickup',
+  'car_delivered',
+  'rental_in_progress',
+]);
+
+function getAgencyLogoSupabaseBaseUrl(): string | null {
+  const raw = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  return raw || null;
+}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_FUEL_TYPES = new Set(['diesel', 'essence', 'hybrid', 'electric']);
@@ -333,6 +356,7 @@ function mapAgencyProfile(row: Record<string, any>) {
     cancelled_by_agency_count: Number(row.cancelled_by_agency_count ?? 0),
     boost_priority: Number(row.boost_priority ?? 0),
     additional_terms: row.additional_terms ?? null,
+    logo_url: resolveAgencyLogoDisplayUrl(row.logo_url, getAgencyLogoSupabaseBaseUrl()),
   };
 }
 
@@ -388,6 +412,42 @@ function validateAgencyActionPayload(action: string, p: Record<string, any>): st
     case 'confirm_car_return': {
       const err=checklistError(p.checklist); if(err)return err;
       if(action==='confirm_car_return'&&p.completeImmediately!==undefined&&typeof p.completeImmediately!=='boolean')return 'قيمة إتمام الإرجاع غير صالحة.';
+      return null;
+    }
+    case 'request_logo_upload': {
+      if (!getAgencyLogoExtensionForMime(p.contentType)) {
+        return 'نوع ملف الشعار غير مدعوم. يُسمح فقط بصيغ PNG أو WebP أو JPG.';
+      }
+      const fileSize =
+        typeof p.fileSize === 'number' || typeof p.fileSize === 'string'
+          ? Number(p.fileSize)
+          : Number.NaN;
+      if (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > AGENCY_LOGO_MAX_BYTES) {
+        return 'حجم ملف الشعار غير صالح (الحد الأقصى 2 ميجابايت).';
+      }
+      return null;
+    }
+    case 'set_logo': {
+      if (p.logoPath === undefined || p.logoPath === null) {
+        return null;
+      }
+      if (typeof p.logoPath !== 'string') {
+        return 'مسار الشعار غير صالح.';
+      }
+      const trimmed = p.logoPath.trim();
+      if (!trimmed) {
+        return null;
+      }
+      if (!isValidAgencyLogoStoragePath(trimmed)) {
+        return 'مسار الشعار غير صالح.';
+      }
+      return null;
+    }
+    case 'verify_voucher': {
+      const rawLookup = p.lookupInput ?? p.qrToken ?? p.bookingCode;
+      if (!normalizeVoucherLookupInput(rawLookup)) {
+        return 'يرجى إدخال رمز الحجز (KRY-...) أو مسح رمز التحقق QR بشكل صحيح.';
+      }
       return null;
     }
     case 'ready_for_pickup': case 'mark_rental_in_progress': case 'add_car': case 'update_car': case 'delete_car': return null;
@@ -601,9 +661,26 @@ export async function handleAgencyAuth(req: ApiRequest, res: ApiResponse) {
   );
 
   const { session_token: _omit, ...agencyProfile } = row;
+  let rawLogoUrl = agencyProfile.logo_url;
+  if (rawLogoUrl === undefined && mode === 'login' && typeof (supabase as any).from === 'function') {
+    try {
+      const { data: logoRow } = await (supabase as any)
+        .from('agencies')
+        .select('logo_url')
+        .eq('id', row.id)
+        .maybeSingle();
+      rawLogoUrl = logoRow?.logo_url ?? null;
+    } catch {
+      rawLogoUrl = null;
+    }
+  }
+
   return res.json({
     ok: true,
-    agency: agencyProfile,
+    agency: {
+      ...agencyProfile,
+      logo_url: resolveAgencyLogoDisplayUrl(rawLogoUrl, getAgencyLogoSupabaseBaseUrl()),
+    },
     sessionToken: cookieToken,
     correlationId,
   });
@@ -1049,6 +1126,141 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
         return res.json({ ok: true, data: mapAgencyProfile(data), correlationId });
       }
 
+      case 'request_logo_upload': {
+        const rl = await checkRateLimit(`agency-logo-upload:${sess.agencyId}`, 20, 10 * 60 * 1000);
+        if (rl.unavailable) {
+          return res.status(503).json({
+            error: 'الخدمة غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+            correlationId,
+          });
+        }
+        if (!rl.allowed) {
+          return res.status(429).json({
+            error: `محاولات كثيرة متتالية. يرجى الانتظار ${rl.retryAfterSec} ثانية.`,
+            correlationId,
+          });
+        }
+
+        const verifyOut = await executeAgencyRpc(() =>
+          supabase.rpc('verify_agency_session_token', {
+            p_session_token: sess.sessionToken,
+          }),
+        );
+        if (verifyOut.failureKind) {
+          return failAgencyActionRpc(
+            req,
+            res,
+            verifyOut.error && typeof verifyOut.error === 'object'
+              ? (verifyOut.error as { message?: string })
+              : null,
+            'تعذر التحقق من جلسة الوكالة.',
+            correlationId,
+          );
+        }
+        const agencyRow = Array.isArray(verifyOut.data) ? verifyOut.data[0] : verifyOut.data;
+        if (!agencyRow || String(agencyRow.id || '').toLowerCase() !== sess.agencyId.toLowerCase()) {
+          appendSetCookie(res, `${AGENCY_COOKIE_NAME}=; ${buildCookieAttributes(req, 0)}`);
+          return res.status(401).json({
+            error: 'انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.',
+            correlationId,
+          });
+        }
+        if (isAgencySuspendedRow(agencyRow)) {
+          appendSetCookie(res, `${AGENCY_COOKIE_NAME}=; ${buildCookieAttributes(req, 0)}`);
+          return res.status(403).json({ error: SUSPENDED_AGENCY_ERROR, correlationId });
+        }
+
+        const ext = getAgencyLogoExtensionForMime(p.contentType);
+        if (!ext) {
+          return res.status(400).json({
+            error: 'نوع ملف الشعار غير مدعوم. يُسمح فقط بصيغ PNG أو WebP أو JPG.',
+            correlationId,
+          });
+        }
+
+        const objectPath = `logos/${sess.agencyId.toLowerCase()}/${crypto.randomUUID()}.${ext}`;
+        const storageBucket = (supabase as any).storage?.from?.(AGENCY_LOGO_BUCKET);
+        if (!storageBucket || typeof storageBucket.createSignedUploadUrl !== 'function') {
+          return res.status(503).json({
+            error: 'خدمة تخزين الشعارات غير متاحة حالياً.',
+            correlationId,
+          });
+        }
+
+        const { data: signed, error: signErr } = await storageBucket.createSignedUploadUrl(
+          objectPath,
+          { upsert: false },
+        );
+        if (signErr || !signed?.token || !signed?.signedUrl) {
+          return res.status(500).json({
+            error: 'تعذر تجهيز رابط رفع الشعار الآمن. يرجى المحاولة مرة أخرى.',
+            correlationId,
+          });
+        }
+
+        return res.json({
+          ok: true,
+          path: objectPath,
+          token: signed.token,
+          signedUrl: signed.signedUrl,
+          publicUrl: resolveAgencyLogoDisplayUrl(objectPath, getAgencyLogoSupabaseBaseUrl()),
+          correlationId,
+        });
+      }
+
+      case 'set_logo': {
+        const rawLogoPath = typeof p.logoPath === 'string' ? p.logoPath.trim().toLowerCase() : '';
+        const cleanLogoPath = rawLogoPath ? rawLogoPath : null;
+
+        if (cleanLogoPath !== null && !isValidAgencyLogoStoragePath(cleanLogoPath, sess.agencyId)) {
+          return res.status(400).json({
+            error: 'مسار الشعار لا يطابق هوية الوكالة أو صيغته غير صالحة.',
+            correlationId,
+          });
+        }
+
+        let previousLogoPath: string | null = null;
+        if (typeof (supabase as any).from === 'function') {
+          try {
+            const { data: prevRow } = await (supabase as any)
+              .from('agencies')
+              .select('logo_url')
+              .eq('id', sess.agencyId)
+              .maybeSingle();
+            if (typeof prevRow?.logo_url === 'string') {
+              previousLogoPath = prevRow.logo_url.trim().toLowerCase();
+            }
+          } catch {
+            previousLogoPath = null;
+          }
+        }
+
+        const { data, error } = await supabase.rpc('agency_set_logo_v1', {
+          p_agency_id: sess.agencyId,
+          p_logo_path: cleanLogoPath,
+          p_session_token: sess.sessionToken,
+        });
+        if (error) {
+          return failAgencyActionRpc(req, res, error, 'تعذر حفظ شعار الوكالة.', correlationId);
+        }
+        if (!isPlainRecord(data)) {
+          return res.status(500).json({ error: 'تعذر تأكيد تحديث شعار الوكالة.', correlationId });
+        }
+
+        if (
+          previousLogoPath &&
+          previousLogoPath !== cleanLogoPath &&
+          isValidAgencyLogoStoragePath(previousLogoPath, sess.agencyId)
+        ) {
+          const storageBucket = (supabase as any).storage?.from?.(AGENCY_LOGO_BUCKET);
+          if (storageBucket && typeof storageBucket.remove === 'function') {
+            await Promise.resolve(storageBucket.remove([previousLogoPath])).catch(() => undefined);
+          }
+        }
+
+        return res.json({ ok: true, data: mapAgencyProfile(data), correlationId });
+      }
+
       case 'change_pin': {
         const { data: newSessionToken, error } = await supabase.rpc('agency_change_pin', {
           p_agency_id: sess.agencyId,
@@ -1178,6 +1390,93 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
         });
         if (error) return failAgencyActionRpc(req, res, error, 'تعذر تنفيذ عملية الوكالة.', correlationId);
         return res.json({ ok: true, data, correlationId });
+      }
+
+      case 'verify_voucher': {
+        const rl = await checkRateLimit(`agency-verify-voucher:${sess.agencyId}`, 40, 10 * 60 * 1000);
+        if (rl.unavailable) {
+          return res.status(503).json({
+            error: 'الخدمة غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+            correlationId,
+          });
+        }
+        if (!rl.allowed) {
+          return res.status(429).json({
+            error: `محاولات كثيرة متتالية. يرجى الانتظار ${rl.retryAfterSec} ثانية.`,
+            correlationId,
+          });
+        }
+
+        const parsed = normalizeVoucherLookupInput(p.lookupInput ?? p.qrToken ?? p.bookingCode);
+        if (!parsed) {
+          return res.status(400).json({
+            error: 'يرجى إدخال رمز الحجز (KRY-...) أو مسح رمز التحقق QR بشكل صحيح.',
+            correlationId,
+          });
+        }
+
+        if (parsed.kind === 'qr_token') {
+          const verifiedSig = verifyBookingVoucherQrToken(parsed.rawToken, sess.agencyId);
+          if (!verifiedSig.valid) {
+            return res.status(403).json({
+              error: 'رمز التحقق QR غير صالح أو تم تعديله أو لا يخص هذه الوكالة.',
+              correlationId,
+            });
+          }
+        }
+
+        const { data, error } = await supabase.rpc('agency_verify_booking_voucher_v1', {
+          p_agency_id: sess.agencyId,
+          p_session_token: sess.sessionToken,
+          p_booking_code: parsed.bookingCode,
+          p_booking_id: parsed.kind === 'qr_token' ? parsed.bookingId : null,
+        });
+        if (error) {
+          return failAgencyActionRpc(req, res, error, 'تعذر التحقق من بطاقة الحجز.', correlationId);
+        }
+        if (!isPlainRecord(data)) {
+          return res.status(500).json({
+            error: 'تعذر تأكيد نتيجة التحقق من البطاقة.',
+            correlationId,
+          });
+        }
+
+        const statusStr = typeof data.status === 'string' ? data.status : '';
+        const exposePii = VOUCHER_ACTIVE_PII_STATUSES.has(statusStr);
+        const verification = {
+          eligible: Boolean(data.eligible),
+          booking_id: String(data.booking_id || ''),
+          booking_code: String(data.booking_code || parsed.bookingCode),
+          status: statusStr,
+          car_label: String(data.car_label || 'سيارة مكراة'),
+          car_model_year:
+            data.car_model_year === null || data.car_model_year === undefined
+              ? null
+              : Number(data.car_model_year),
+          days: Number(data.days ?? 0),
+          daily_price: Number(data.daily_price ?? 0),
+          total_amount: Number(data.total_amount ?? 0),
+          commission_amount: Number(data.commission_amount ?? 0),
+          agency_payout_amount: Number(data.agency_payout_amount ?? 0),
+          deposit_amount: Number(data.deposit_amount ?? 0),
+          min_license_years_required: Number(data.min_license_years_required ?? 2),
+          delivery_at: String(data.delivery_at || ''),
+          return_at: data.return_at ?? null,
+          pickup_location: data.pickup_location ?? null,
+          customer_name: exposePii ? (data.customer_name ?? null) : null,
+          customer_phone: exposePii ? (data.customer_phone ?? null) : null,
+          pii_masked: !exposePii,
+          agency_id: String(data.agency_id || sess.agencyId),
+          agency_name: String(data.agency_name || ''),
+          agency_logo_url: resolveAgencyLogoDisplayUrl(
+            data.agency_logo_url,
+            getAgencyLogoSupabaseBaseUrl(),
+          ),
+          voucher_verified_count: Number(data.voucher_verified_count ?? 1),
+          voucher_last_verified_at: String(data.voucher_last_verified_at || new Date().toISOString()),
+        };
+
+        return res.json({ ok: true, verification, correlationId });
       }
 
       default:

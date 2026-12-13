@@ -20,7 +20,11 @@ import {
   handleAgencyLogout,
   handleAgencySession,
 } from './src/server/agencyHandlers.ts';
-import { handleReceiptSubmit, handleReceiptUploadUrl } from './src/server/bookingHandlers.ts';
+import {
+  handleBookingVoucher,
+  handleReceiptSubmit,
+  handleReceiptUploadUrl,
+} from './src/server/bookingHandlers.ts';
 import { handleCronExpireBookings } from './src/server/cronHandlers.ts';
 import { applySeoResponseHeaders } from './src/server/seoHeaders.ts';
 
@@ -109,9 +113,10 @@ async function startServer() {
   app.get('/api/agency/data', adapt(handleAgencyData));
   app.post('/api/agency/action', adapt(handleAgencyAction));
 
-  // Customer receipt signed upload and final submission routes
+  // Customer receipt signed upload, final submission, and verified voucher routes
   app.post('/api/bookings/receipt-upload', adapt(handleReceiptUploadUrl));
   app.post('/api/bookings/receipt-submit', adapt(handleReceiptSubmit));
+  app.post('/api/bookings/voucher', adapt(handleBookingVoucher));
 
   // Cron route for stale pending booking expiration
   app.all('/api/cron/expire-bookings', adapt(handleCronExpireBookings));

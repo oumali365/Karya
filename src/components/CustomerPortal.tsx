@@ -19,10 +19,12 @@ import {
 } from 'lucide-react';
 import {
   supabase,
+  SUPABASE_URL,
   isSupabaseConfigured,
   MOROCCAN_CITIES,
   getCityLabelAr,
 } from '../lib/supabase';
+import { resolveAgencyLogoDisplayUrl } from '../lib/agencyLogo';
 import { useKaryaRealtimeSync } from '../lib/useKaryaRealtimeSync';
 import { useKaryaScrollReveal } from '../lib/useKaryaScrollReveal';
 import {
@@ -195,6 +197,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             id: String(row.car_id),
             agency_id: String(row.agency_id),
             agency_name: String(row.agency_name || 'وكالة معتمدة'),
+            agency_logo_url: resolveAgencyLogoDisplayUrl(row.agency_logo_url, SUPABASE_URL),
             agency_verified: true,
             agency_trusted_badge: Boolean(row.agency_trusted_badge),
             agency_trust_score:

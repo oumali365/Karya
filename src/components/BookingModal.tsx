@@ -42,6 +42,7 @@ import {
 import { STARTER_BANKS } from '../data/starterData';
 import { BankTransferCheckout } from './BankTransferCheckout';
 import { CarImage } from './CarImage';
+import { AgencyLogoBadge } from './AgencyLogoBadge';
 import { useModalAccessibility } from '../lib/useModalAccessibility';
 import { closeAfterDraftCancellation } from '../lib/bookingDraftCancellation';
 import type { CarOffer, CreatedBooking, PlatformBank, PlatformSettings } from '../types/karya';
@@ -1121,8 +1122,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                       )}
                     </div>
 
-                    <div className="text-xs text-[var(--karya-text-muted)] truncate">
-                      {car.agency_name} · {getCityLabelAr(car.city)}
+                    <div className="flex items-center gap-1.5 text-xs text-[var(--karya-text-muted)] truncate">
+                      {car.agency_logo_url && (
+                        <AgencyLogoBadge
+                          logoUrl={car.agency_logo_url}
+                          agencyName={car.agency_name}
+                          size="xs"
+                        />
+                      )}
+                      <span className="truncate">
+                        {car.agency_name} · {getCityLabelAr(car.city)}
+                      </span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold text-[var(--karya-text)] pt-0.5">

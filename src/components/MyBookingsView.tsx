@@ -20,6 +20,7 @@ import {
   Gauge,
   Star,
   AlertTriangle,
+  QrCode,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured, formatDH, getCityLabelAr } from '../lib/supabase';
 import { useKaryaRealtimeSync } from '../lib/useKaryaRealtimeSync';
@@ -31,9 +32,12 @@ import {
   getCachedPlatformSettings,
   getDepositTierInfo,
 } from '../lib/bookingPolicy';
+import { isBookingVoucherEligible } from '../lib/bookingVoucher';
+import { BookingVoucherModal } from './BookingVoucherModal';
 import { CarImage } from './CarImage';
 import type {
   BookingStatus,
+  BookingVoucherData,
   ComplaintType,
   CreatedBooking,
   PlatformSettings,
@@ -349,6 +353,11 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const [complaintSubmitting, setComplaintSubmitting] = useState(false);
   const [complaintError, setComplaintError] = useState<string | null>(null);
   const [complaintFeedback, setComplaintFeedback] = useState<string | null>(null);
+
+  // Verified Booking Voucher + QR State
+  const [activeVoucher, setActiveVoucher] = useState<BookingVoucherData | null>(null);
+  const [voucherLoadingCode, setVoucherLoadingCode] = useState<string | null>(null);
+  const [voucherError, setVoucherError] = useState<string | null>(null);
 
   const checklistPanelRef = useRef<HTMLDivElement | null>(null);
   const checklistCloseRef = useRef<HTMLButtonElement | null>(null);
@@ -752,6 +761,61 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     }
   };
 
+  const handleOpenVoucher = async (booking: CreatedBooking) => {
+    if (!isBookingVoucherEligible(booking.status)) return;
+    setVoucherError(null);
+
+    const urlToken =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('track')?.trim() || ''
+        : '';
+    const token = booking.customer_access_token || (urlToken.length >= 12 ? urlToken : '');
+    const phone = (booking.customer_phone || trackPhone || '').trim();
+
+    if (!token && phone.replace(/[^0-9]/g, '').length < 8) {
+      setVoucherError('يرجى إدخال رقم الهاتف في نموذج التتبع أعلاه أولاً لفتح بطاقة الحجز الموثّقة.');
+      return;
+    }
+
+    setVoucherLoadingCode(booking.booking_code);
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch('/api/bookings/voucher', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          bookingCode: booking.booking_code,
+          ...(phone ? { customerPhone: phone } : {}),
+        }),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        voucher?: BookingVoucherData;
+        error?: string;
+      };
+
+      if (!res.ok || !payload.ok || !payload.voucher) {
+        throw new Error(payload.error || 'تعذر تحميل بطاقة الحجز الموثّقة حالياً.');
+      }
+
+      setActiveVoucher(payload.voucher);
+    } catch (err) {
+      setVoucherError(
+        err instanceof Error ? err.message : 'تعذر تحميل بطاقة الحجز الموثّقة حالياً.',
+      );
+    } finally {
+      setVoucherLoadingCode(null);
+    }
+  };
+
   const handleSubmitRefund = async (e: React.FormEvent) => {
     e.preventDefault();
     setRefundError(null);
@@ -1057,6 +1121,25 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         </div>
       )}
 
+      {voucherError && (
+        <div
+          role="alert"
+          className="rounded-xl bg-red-50 border border-red-200 px-5 py-3.5 text-xs sm:text-sm text-red-700 flex items-center justify-between gap-2.5"
+        >
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="w-5 h-5 shrink-0 text-red-600" />
+            <span>{voucherError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setVoucherError(null)}
+            className="text-xs font-bold underline shrink-0"
+          >
+            إخفاء
+          </button>
+        </div>
+      )}
+
       {/* BOOKING CARDS */}
       {displayedBookings.length === 0 ? (
         <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] p-10 text-center space-y-3">
@@ -1218,6 +1301,22 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                       )}
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {isBookingVoucherEligible(booking.status) && (
+                        <button
+                          type="button"
+                          disabled={voucherLoadingCode === booking.booking_code}
+                          onClick={() => handleOpenVoucher(booking)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] disabled:opacity-60 text-white px-3.5 py-2 min-h-[38px] text-xs font-extrabold transition-colors whitespace-nowrap shadow-xs"
+                        >
+                          {voucherLoadingCode === booking.booking_code ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <QrCode className="w-3.5 h-3.5 text-[var(--karya-accent)]" />
+                          )}
+                          <span>بطاقة الحجز الموثّقة</span>
+                        </button>
+                      )}
+
                       {!['cancelled', 'refund_requested', 'refunded', 'rejected'].includes(booking.status) && (() => {
                         const savedChecklist = checklistsByCode[booking.booking_code];
                         const checkedCount = savedChecklist?.checkedIds.length ?? 0;
@@ -1848,6 +1947,12 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           </form>
         </div>
       )}
+
+      <BookingVoucherModal
+        voucher={activeVoucher}
+        allowZeroDeposit={platformSettings.allow_zero_deposit}
+        onClose={() => setActiveVoucher(null)}
+      />
     </section>
   );
 };

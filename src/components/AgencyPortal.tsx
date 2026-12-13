@@ -35,6 +35,8 @@ import {
   Lightbulb,
   ClipboardCheck,
   Star,
+  ImagePlus,
+  QrCode,
 } from 'lucide-react';
 import {
   supabase,
@@ -61,15 +63,24 @@ import {
   validateDepositAmount,
 } from '../lib/bookingPolicy';
 import {
+  AGENCY_LOGO_ACCEPT_ATTR,
+  AGENCY_LOGO_BUCKET,
+  AGENCY_LOGO_MAX_BYTES,
+  getAgencyLogoExtensionForMime,
+} from '../lib/agencyLogo';
+import { compressImageFile } from '../lib/imageCompression';
+import {
   mapCatalogRow,
   resolveCatalogImage,
 } from '../data/starterData';
 import { FaqSection } from './FaqSection';
 import { CarImage } from './CarImage';
+import { AgencyLogoBadge } from './AgencyLogoBadge';
 import { useModalAccessibility } from '../lib/useModalAccessibility';
 import type {
   AgencyBookingRecord,
   AgencyProfile,
+  AgencyVoucherVerificationResult,
   CarOffer,
   CatalogCar,
   FuelType,
@@ -735,9 +746,12 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   const navContent = (
     <>
       <div className="flex items-center gap-3 pb-3.5 border-b border-[var(--karya-border)]">
-        <div className="w-10 h-10 rounded-xl bg-[var(--karya-primary)] text-white font-bold flex items-center justify-center shrink-0">
-          <Building2 className="w-5 h-5" />
-        </div>
+        <AgencyLogoBadge
+          logoUrl={agency.logo_url}
+          agencyName={agency.name}
+          size="md"
+          isActive
+        />
         <div className="min-w-0 flex-1">
           <p className="text-[11px] text-[var(--karya-text-muted)]">بوابة الوكالات</p>
           <p className="font-extrabold text-[var(--karya-primary)] truncate">{agency.name}</p>
@@ -2751,6 +2765,13 @@ const AgencyBookingsManager: React.FC<{
   const handoverFormRef = useRef<HTMLFormElement | null>(null);
   const handoverCloseRef = useRef<HTMLButtonElement | null>(null);
 
+  const [voucherPanelOpen, setVoucherPanelOpen] = useState(false);
+  const [voucherLookupInput, setVoucherLookupInput] = useState('');
+  const [voucherVerifying, setVoucherVerifying] = useState(false);
+  const [voucherVerifyErr, setVoucherVerifyErr] = useState<string | null>(null);
+  const [voucherVerification, setVoucherVerification] =
+    useState<AgencyVoucherVerificationResult | null>(null);
+
   const minLicenseLabel = formatLicenseYearsLabelAr(settings.min_license_years);
 
   const preAlertCount = bookings.filter(
@@ -2949,6 +2970,43 @@ const AgencyBookingsManager: React.FC<{
     canClose: !handoverModal || busyId !== handoverModal.booking.id,
   });
 
+  const handleVerifyVoucher = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = voucherLookupInput.trim();
+    if (!cleaned) {
+      setVoucherVerifyErr('يرجى إدخال رمز الحجز (KRY-...) أو لصق رمز التحقق QR.');
+      setVoucherVerification(null);
+      return;
+    }
+
+    setVoucherVerifying(true);
+    setVoucherVerifyErr(null);
+    setVoucherVerification(null);
+    try {
+      const res = await agencyFetchJson<{
+        ok?: boolean;
+        verification?: AgencyVoucherVerificationResult;
+      }>('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'verify_voucher',
+          payload: { lookupInput: cleaned },
+        }),
+      });
+      if (!res.verification) {
+        throw new Error('تعذر تأكيد نتيجة التحقق من البطاقة.');
+      }
+      setVoucherVerification(res.verification);
+      onRefresh();
+    } catch (err) {
+      setVoucherVerifyErr(
+        err instanceof Error ? err.message : 'تعذر التحقق من بطاقة الحجز.',
+      );
+    } finally {
+      setVoucherVerifying(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2959,15 +3017,152 @@ const AgencyBookingsManager: React.FC<{
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="self-start sm:self-auto min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] hover:bg-[var(--karya-surface-muted)] text-[var(--karya-primary)] px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>تحديث الطلبات</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setVoucherPanelOpen((prev) => !prev);
+              setVoucherVerifyErr(null);
+            }}
+            className={`min-h-[40px] rounded-lg px-3.5 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-colors ${
+              voucherPanelOpen
+                ? 'bg-[var(--karya-primary)] text-white'
+                : 'border border-[var(--karya-action)]/35 bg-[var(--karya-action-soft)] text-[var(--karya-primary)] hover:bg-blue-100/60'
+            }`}
+          >
+            <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>التحقق من بطاقة حجز (QR)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] hover:bg-[var(--karya-surface-muted)] text-[var(--karya-primary)] px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>تحديث الطلبات</span>
+          </button>
+        </div>
       </div>
+
+      {voucherPanelOpen && (
+        <div className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-action)]/35 p-4 sm:p-5 space-y-3.5 shadow-xs">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-[var(--karya-primary)] flex items-center gap-1.5">
+                <QrCode className="w-4 h-4 text-[var(--karya-action)]" aria-hidden="true" />
+                <span>التحقق الفوري من بطاقة الحجز الموثّقة</span>
+              </h3>
+              <p className="text-xs text-[var(--karya-text-muted)] mt-0.5">
+                أدخل رمز الحجز (مثل KRY-XXXXXX) أو الصق رمز التحقق الممسوح من QR للتحقق المباشر من صحة الحجز والمبلغ المستحق.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVoucherPanelOpen(false)}
+              aria-label="إغلاق أداة التحقق من البطاقة"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleVerifyVoucher} className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              dir="ltr"
+              value={voucherLookupInput}
+              onChange={(e) => setVoucherLookupInput(e.target.value)}
+              placeholder="KRY-XXXXXX أو KRYV1...."
+              aria-label="رمز الحجز أو رمز التحقق QR"
+              className="flex-1 min-h-[44px] rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] px-3.5 py-2 text-sm font-mono focus:bg-white focus:border-[var(--karya-action)] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={voucherVerifying}
+              className="min-h-[44px] rounded-xl bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] disabled:opacity-60 text-white px-5 py-2 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors shrink-0"
+            >
+              {voucherVerifying ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-[var(--karya-accent)]" />
+              )}
+              <span>تحقق الآن</span>
+            </button>
+          </form>
+
+          {voucherVerifyErr && (
+            <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs sm:text-sm text-red-700 font-semibold">
+              {voucherVerifyErr}
+            </div>
+          )}
+
+          {voucherVerification && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-emerald-900 font-extrabold text-sm">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" aria-hidden="true" />
+                  <span>بطاقة حجز موثّقة وأصلية</span>
+                  <span className="font-mono-tabular text-xs bg-white border border-emerald-200 px-2 py-0.5 rounded-md">
+                    {voucherVerification.booking_code}
+                  </span>
+                </div>
+                <span className="text-[11px] font-bold text-emerald-800 bg-white border border-emerald-200 px-2.5 py-0.5 rounded-md">
+                  عدد مرات التحقق: {voucherVerification.voucher_verified_count}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <div className="text-[var(--karya-text-muted)]">السيارة والمدة</div>
+                  <div className="font-extrabold text-[var(--karya-primary)] mt-0.5">
+                    {voucherVerification.car_label} · {voucherVerification.days} أيام
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[var(--karya-text-muted)]">المتبقي عند الاستلام</div>
+                  <div className="font-mono-tabular font-extrabold text-[var(--karya-action)] mt-0.5">
+                    {formatDH(voucherVerification.agency_payout_amount)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[var(--karya-text-muted)]">الضمانة المالية</div>
+                  <div className="font-extrabold text-[var(--karya-primary)] mt-0.5">
+                    {voucherVerification.deposit_amount === 0
+                      ? 'بدون ضمانة'
+                      : formatDH(voucherVerification.deposit_amount)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[var(--karya-text-muted)]">الحالة الحالية</div>
+                  <div className="font-bold text-[var(--karya-primary)] mt-0.5">
+                    {getBookingStatusLabelAr(voucherVerification.status)}
+                  </div>
+                </div>
+              </div>
+
+              {!voucherVerification.pii_masked && (voucherVerification.customer_name || voucherVerification.customer_phone) ? (
+                <div className="text-xs text-emerald-950 border-t border-emerald-200/80 pt-2 flex flex-wrap items-center gap-3">
+                  {voucherVerification.customer_name && (
+                    <span>
+                      الزبون: <strong>{voucherVerification.customer_name}</strong>
+                    </span>
+                  )}
+                  {voucherVerification.customer_phone && (
+                    <span>
+                      الهاتف: <strong dir="ltr" className="font-mono">{voucherVerification.customer_phone}</strong>
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="text-[11px] text-[var(--karya-text-muted)] border-t border-emerald-200/80 pt-2">
+                  بيانات العميل محجوبة تلقائياً بعد إغلاق الحجز لحماية الخصوصية.
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {bookings.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -3526,6 +3721,123 @@ const AgencyProfileSettings: React.FC<{
   const [deleteErr, setDeleteErr] = useState<string | null>(null);
   const [gpsFeedback, setGpsFeedback] = useState<string | null>(null);
 
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoRemoving, setLogoRemoving] = useState(false);
+  const [logoErrMsg, setLogoErrMsg] = useState<string | null>(null);
+  const [logoSavedMsg, setLogoSavedMsg] = useState<string | null>(null);
+
+  const handleLogoFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setLogoErrMsg(null);
+    setLogoSavedMsg(null);
+
+    if (!getAgencyLogoExtensionForMime(file.type)) {
+      setLogoErrMsg('صيغة الشعار غير مدعومة. يرجى اختيار صورة بصيغة PNG أو WebP أو JPG.');
+      return;
+    }
+
+    if (!isSupabaseConfigured) {
+      setLogoErrMsg('تعذر رفع الشعار لأن الاتصال بخدمة التخزين غير مهيأ حالياً.');
+      return;
+    }
+
+    setLogoUploading(true);
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: 512,
+        maxHeight: 512,
+        quality: 0.85,
+        preserveTransparency: true,
+      });
+      const uploadFile = compressed.file;
+
+      if (!getAgencyLogoExtensionForMime(uploadFile.type)) {
+        throw new Error('صيغة الملف الناتج غير مدعومة لرفع الشعار.');
+      }
+      if (uploadFile.size <= 0 || uploadFile.size > AGENCY_LOGO_MAX_BYTES) {
+        throw new Error('حجم الشعار يتجاوز الحد الأقصى المسموح به (2 ميجابايت).');
+      }
+
+      const uploadMeta = await agencyFetchJson<{
+        ok?: boolean;
+        path?: string;
+        token?: string;
+        error?: string;
+      }>('/api/agency/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'request_logo_upload',
+          payload: {
+            contentType: uploadFile.type,
+            fileSize: uploadFile.size,
+          },
+        }),
+      });
+
+      if (!uploadMeta.ok || !uploadMeta.path || !uploadMeta.token) {
+        throw new Error(uploadMeta.error || 'تعذر تجهيز رابط رفع الشعار الآمن.');
+      }
+
+      const { error: storageErr } = await supabase.storage
+        .from(AGENCY_LOGO_BUCKET)
+        .uploadToSignedUrl(uploadMeta.path, uploadMeta.token, uploadFile);
+
+      if (storageErr) {
+        throw new Error('تعذر رفع ملف الشعار إلى التخزين السحابي. يرجى المحاولة مرة أخرى.');
+      }
+
+      const saveRes = await agencyFetchJson<{ ok?: boolean; data?: AgencyProfile }>(
+        '/api/agency/action',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'set_logo',
+            payload: { logoPath: uploadMeta.path },
+          }),
+        },
+      );
+
+      if (saveRes.data) {
+        setLogoSavedMsg('تم رفع شعار الوكالة وتحديث ظهوره في واجهة العملاء بنجاح.');
+        onSaved(saveRes.data);
+      }
+    } catch (err) {
+      setLogoErrMsg(err instanceof Error ? err.message : 'تعذر رفع شعار الوكالة.');
+    } finally {
+      setLogoUploading(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    setLogoErrMsg(null);
+    setLogoSavedMsg(null);
+    setLogoRemoving(true);
+    try {
+      const res = await agencyFetchJson<{ ok?: boolean; data?: AgencyProfile }>(
+        '/api/agency/action',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'set_logo',
+            payload: { logoPath: null },
+          }),
+        },
+      );
+      if (res.data) {
+        setLogoSavedMsg('تمت إزالة شعار الوكالة والعودة للأيقونة الافتراضية.');
+        onSaved(res.data);
+      }
+    } catch (err) {
+      setLogoErrMsg(err instanceof Error ? err.message : 'تعذر إزالة شعار الوكالة.');
+    } finally {
+      setLogoRemoving(false);
+    }
+  };
+
   const captureGps = () => {
     if (!navigator.geolocation) {
       setGpsFeedback('المتصفح لا يدعم تحديد الموقع تلقائياً.');
@@ -3664,6 +3976,97 @@ const AgencyProfileSettings: React.FC<{
 
   return (
     <div className="space-y-6 max-w-xl">
+      {/* Agency Logo Upload Card */}
+      <section
+        aria-labelledby="agency-logo-settings-heading"
+        className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs p-6 space-y-4"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2
+              id="agency-logo-settings-heading"
+              className="text-lg font-extrabold text-[var(--karya-primary)]"
+            >
+              شعار الوكالة
+            </h2>
+            <p className="text-xs text-[var(--karya-text-muted)] mt-0.5">
+              يظهر شعار وكالتك للعملاء بجانب اسم الوكالة في نتائج البحث وبطاقات السيارات.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4">
+          <AgencyLogoBadge
+            logoUrl={agency.logo_url}
+            agencyName={agency.name}
+            size="lg"
+          />
+
+          <div className="flex-1 min-w-[200px] space-y-2.5">
+            <input
+              ref={logoInputRef}
+              type="file"
+              accept={AGENCY_LOGO_ACCEPT_ATTR}
+              onChange={handleLogoFileSelected}
+              className="hidden"
+              aria-label="اختيار ملف شعار الوكالة"
+            />
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={logoUploading || logoRemoving}
+                onClick={() => logoInputRef.current?.click()}
+                className="min-h-[42px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-4 py-2 text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors"
+              >
+                {logoUploading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>جاري رفع الشعار...</span>
+                  </>
+                ) : (
+                  <>
+                    <ImagePlus className="w-4 h-4" />
+                    <span>{agency.logo_url ? 'تغيير الشعار' : 'رفع شعار الوكالة'}</span>
+                  </>
+                )}
+              </button>
+
+              {agency.logo_url && (
+                <button
+                  type="button"
+                  disabled={logoUploading || logoRemoving}
+                  onClick={handleRemoveLogo}
+                  className="min-h-[42px] rounded-xl border border-[var(--karya-border)] bg-[var(--karya-surface-muted)] hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-60 text-[var(--karya-text)] px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                >
+                  {logoRemoving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>إزالة الشعار</span>
+                </button>
+              )}
+            </div>
+
+            <p className="text-[11px] text-[var(--karya-text-muted)]">
+              الصيغ المسموح بها: PNG أو WebP أو JPG · الحد الأقصى 2 ميجابايت · يُفضّل شعار مربع.
+            </p>
+          </div>
+        </div>
+
+        {logoErrMsg && (
+          <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-700">
+            {logoErrMsg}
+          </div>
+        )}
+        {logoSavedMsg && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs text-emerald-800">
+            {logoSavedMsg}
+          </div>
+        )}
+      </section>
+
       <form
         onSubmit={handleSave}
         className="bg-[var(--karya-surface)] rounded-xl border border-[var(--karya-border)] shadow-xs p-6 space-y-4"

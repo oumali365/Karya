@@ -8,6 +8,7 @@ export interface AgencyGroup {
   groupKey: string;
   agencyId: string;
   agencyName: string;
+  agencyLogoUrl?: string | null;
   city: string;
   isVerified: boolean;
   isTrustedBadge: boolean;
@@ -136,6 +137,7 @@ export function groupCarsByAgency(filteredCars: CarOffer[]): AgencyGroup[] {
         groupKey,
         agencyId: car.agency_id,
         agencyName: cleanName,
+        agencyLogoUrl: car.agency_logo_url ?? null,
         city: car.city,
         isVerified: carVerified,
         isTrustedBadge: carTrusted,

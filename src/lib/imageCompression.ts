@@ -11,11 +11,17 @@ export interface CompressedImageResult {
  */
 export async function compressImageFile(
   file: File,
-  options: { maxWidth?: number; maxHeight?: number; quality?: number } = {},
+  options: {
+    maxWidth?: number;
+    maxHeight?: number;
+    quality?: number;
+    preserveTransparency?: boolean;
+  } = {},
 ): Promise<CompressedImageResult> {
   const maxWidth = options.maxWidth ?? 1280;
   const maxHeight = options.maxHeight ?? 960;
   const quality = options.quality ?? 0.78;
+  const preserveTransparency = Boolean(options.preserveTransparency);
   const originalBytes = file.size;
 
   if (!file.type.startsWith('image/')) {
@@ -60,10 +66,23 @@ export async function compressImageFile(
       };
     }
 
+    ctx.clearRect(0, 0, targetWidth, targetHeight);
     ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 
-    const outputMime = file.type === 'image/png' ? 'image/jpeg' : file.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
-    const ext = outputMime === 'image/webp' ? 'webp' : 'jpg';
+    const outputMime =
+      file.type === 'image/png'
+        ? preserveTransparency
+          ? 'image/png'
+          : 'image/jpeg'
+        : file.type === 'image/webp'
+          ? 'image/webp'
+          : 'image/jpeg';
+    const ext =
+      outputMime === 'image/webp'
+        ? 'webp'
+        : outputMime === 'image/png'
+          ? 'png'
+          : 'jpg';
 
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob((result) => resolve(result), outputMime, quality),
