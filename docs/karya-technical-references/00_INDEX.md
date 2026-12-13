@@ -120,7 +120,7 @@ runtime_status: PARTIALLY_VERIFIED
 
 | المرجع | الوثيقة | الإصدار |
 |---|---|---:|
-| **20** | [جمع الأدلة والتحقق الهندسي](./20_ENGINEERING_EVIDENCE_COLLECTION.md) | **3.1** |
+| **20** | [جمع الأدلة والتحقق الهندسي](./20_ENGINEERING_EVIDENCE_COLLECTION.md) | **3.2** |
 
 ### أدلة تشغيلية مساندة
 
