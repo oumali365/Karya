@@ -2,7 +2,7 @@
 project: Karya
 reference_id: "14"
 document_status: approved_with_reconciliation_notes
-version: 1.9
+version: 2.0
 last_verified: 2026-12-13
 source_of_truth: actual_code_and_verified_runtime_evidence
 runtime_status: PARTIAL
@@ -10,153 +10,125 @@ runtime_status: PARTIAL
 
 # المرجع 14 — التكاملات الخارجية وواجهات الربط
 
-> **الدور:** جرد التكاملات والاعتماديات، مع فصل التنفيذ المصدري عن اختبار CI والتحقق الحي. وجود إعداد أو مسار لا يثبت تشغيل الخدمة في Production.
-
-**المراجع المالكة:** [03](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) للبنية، [05](./05_DATABASE_AND_MIGRATIONS.md) لقاعدة البيانات، [06](./06_SECURITY_AND_INVARIANTS.md) للأمن، [07](./07_FINANCIAL_POLICY.md) للمال، [10](./10_PHASE2_SEO_OPERATIONS_AND_CLOSURE.md) لـSEO، [15](./15_DEVOPS_AND_INCIDENT_RESPONSE.md) للتشغيل.
+> **الملكية (SSOT):** جرد المزودين والخدمات الخارجية المعتمدة أو المعلنة في Karya، وحدود الثقة ومفاتيح الربط الخاصة بها، والفصل الصارم بين التكامل الفعلي والقدرات المفقودة أو المخططة (`MISSING` / `PLANNED`).
+>
+> **الحدود:** المرجع [01](./01_ENGINEERING_GOLDEN_RULES.md) حاكم. تُدار بنية المستودع ومتغيرات البيئة الكاملة في [03](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md)، ومخطط البيانات والترحيلات في [05](./05_DATABASE_AND_MIGRATIONS.md)، والأمن في [06](./06_SECURITY_AND_INVARIANTS.md)، و`SEO` في [10](./10_PHASE2_SEO_OPERATIONS_AND_CLOSURE.md)، و`CI/Cron` في [15](./15_DEVOPS_AND_INCIDENT_RESPONSE.md)، وسجل الأدلة وتصنيفاتها في [20](./20_ENGINEERING_EVIDENCE_COLLECTION.md).
 
 ## خريطة التنقل
 
 | القسم | المحتوى |
 |---|---|
-| [1. حالة التكاملات](#1-حالة-التكاملات) | المزودون وحالة التنفيذ |
-| [2. Supabase](#2-supabase) | العملاء وقاعدة البيانات وStorage وRealtime |
-| [3. Vercel وCI](#3-vercel-والتشغيل-والاختبارات) | الاستضافة وAPI وCron والاختبارات |
-| [4. خدمات Google وSEO](#4-خدمات-google-وseo) | Gemini والخطوط والفهرسة |
-| [5. التواصل والدفع والموقع](#5-التواصل-والدفع-والموقع) | WhatsApp والتحويل والموقع |
-| [6. بقية الاعتماديات ومتغيرات البيئة](#6-بقية-الاعتماديات-ومتغيرات-البيئة) | البريد والتحليلات والحزم والأسرار |
-| [7. الحدود والمخاطر المفتوحة](#7-الحدود-والمخاطر-المفتوحة) | الفجوات والإجراءات المطلوبة |
+| [1. مصفوفة التكاملات الخارجية](#1-مصفوفة-التكاملات-الخارجية) | المزودون، الحالة المصدرية، وحالة الإنتاج |
+| [2. منصة Supabase السحابية](#2-منصة-supabase-السحابية) | حدود العملاء، التخزين السحابي، والبث اللحظي |
+| [3. الاستضافة والجدولة وGitHub Actions](#3-الاستضافة-والجدولة-وgithub-actions) | الاعتماد على Vercel وCI وحدود الصلاحيات |
+| [4. خدمات Google والخطوط والفهرسة](#4-خدمات-google-والخطوط-والفهرسة) | Gemini وGoogle Fonts وSearch Console |
+| [5. قنوات التواصل والدفع والموقع والـQR](#5-قنوات-التواصل-والدفع-والموقع-والـqr) | WhatsApp، التحويل اليدوي، الموقع، وتوليد QR |
+| [6. قدرات خارجية مفقودة ومتطلبات الأسرار](#6-قدرات-خارجية-مفقودة-ومتطلبات-الأسرار) | البريد والتحليلات والمراقبة ومفاتيح المزودين |
+| [7. الفجوات وسجل التغييرات](#7-الفجوات-وسجل-التغييرات) | المخاطر المفتوحة وتاريخ الإصدارات |
 
 ---
 
-## 1. حالة التكاملات
+## 1. مصفوفة التكاملات الخارجية
 
-| التكامل | حالة المصدر | ما هو موجود | حالة Production |
+تُفسَّر تصنيفات الحالة (`SOURCE VERIFIED` و`CI TESTED` و`LIVE VERIFIED` و`UNVERIFIED` و`MISSING/PLANNED`) وفق المنهج المعتمد في [20](./20_ENGINEERING_EVIDENCE_COLLECTION.md):
+
+| المزود / الخدمة الخارجية | الحالة في المصدر | ما هو منفّذ في الكود | الحالة على Production |
 |---|---|---|---|
-| Supabase DB / Auth | IMPLEMENTED | عملاء المتصفح والخادم وRPC والترحيلات | PARTIAL: سجل 20/20 وبعض الكائنات متحققة؛ التدقيق الشامل غير مكتمل |
-| Supabase Storage | IMPLEMENTED | حاويات `payment-receipts` و`car-photos` و`agency-logos` في المصدر | UNVERIFIED: الحاويات والسياسات الحية |
-| Supabase Realtime | IMPLEMENTED | بث أحداث تحديث الحجز | UNVERIFIED: التشغيل والصلاحيات الحية |
-| Vercel / Serverless / Cron | SOURCE VERIFIED | إعدادات `vercel.json` ومسارات API وCron | UNVERIFIED: الربط والنشر والتفعيل |
-| GitHub Actions | CI TESTED | بناء واختبارات التطبيق وقاعدة Supabase معزولة | Run 48511255953 ناجح؛ لا ينشر إلى Production |
-| WhatsApp | IMPLEMENTED جزئياً | روابط `wa.me` ورسالة يدوية | لا Cloud API أو إرسال آلي مثبت |
-| Google Fonts | IMPLEMENTED | تحميل الخطوط من Google CDN | يعتمد على اتصال المتصفح |
-| SEO / Search Console | IMPLEMENTED جزئياً | robots وMetadata وCanonical | ملكية DNS وGSC والفهرسة UNVERIFIED |
-| Google Gemini | MISSING | تصريح قدرة في `metadata.json` دون SDK أو استدعاء | PLANNED فقط |
-| الدفع الإلكتروني | MISSING | تحويل بنكي يدوي وإدارة حسابات واستردادات | لا بوابة أو مطابقة مصرفية آلية مثبتة |
-| Geolocation | IMPLEMENTED جزئياً | إحداثيات المتصفح وحساب مسافة محلي | لا مزود خرائط أو Geocoding خارجي |
-| Email / Analytics / APM | MISSING خارجياً | مصادقة بريدية وسجلات داخلية | لا مزود إرسال أو تحليلات أو مراقبة خارجية مثبت |
+| **Supabase (DB / Auth)** | `SOURCE VERIFIED` | عميل المتصفح والخادم واستدعاءات RPC والمصادقة | `PARTIAL`: تحقق محدود في السجل؛ التدقيق الحي الشامل مفتوح ([05](./05_DATABASE_AND_MIGRATIONS.md)) |
+| **Supabase Storage** | `SOURCE VERIFIED` | حاويات `payment-receipts` و`car-photos` و`agency-logos` | `UNVERIFIED`: الحاويات وسياسات RLS الحية غير مفحوصة |
+| **Supabase Realtime** | `SOURCE VERIFIED` | بث أحداث الحجز غير الحساسة عبر `karya:booking-events` | `UNVERIFIED`: التشغيل والصلاحيات الحية غير مثبتة |
+| **Vercel (Hosting / Cron)** | `SOURCE VERIFIED` | إعدادات `vercel.json` ومسارات الخادم وجدولة Cron | `UNVERIFIED` / `PENDING OWNER ACTION` |
+| **GitHub Actions (CI)** | `CI TESTED` | فحص البناء والاختبارات وقاعدة معزولة | يختبر الكود في بيئة معزولة فقط ولا ينشر إلى Production |
+| **WhatsApp (`wa.me`)** | `IMPLEMENTED` جزئياً | روابط تواصل يدوية وقوالب رسائل نصية | لا يوجد `Cloud API` أو `Webhooks` أو إرسال آلي |
+| **Google Fonts** | `IMPLEMENTED` | تحميل خطوط الواجهة من شبكة Google CDN | يعتمد على اتصال المتصفح الخارجي |
+| **Google Search Console / SEO** | `IMPLEMENTED` جزئياً | `robots.txt` وبيانات Meta وCanonical | ملكية النطاق وربط GSC والفهرسة `UNVERIFIED` |
+| **Google Gemini** | `MISSING` | تصريح قدرة في `metadata.json` دون SDK أو استدعاء | `PLANNED` فقط؛ غير مفعّل برمجياً |
+| **بوابة الدفع / الربط المصرفي** | `MISSING` | تحويل بنكي يدوي ومراجعة وصولات عبر الإدارة | لا بوابة دفع لحظية أو مطابقة مصرفية آلية |
+| **خرائط / Geocoding / PostGIS** | `IMPLEMENTED` جزئياً | تحديد إحداثيات المتصفح وحساب مسافة محلي | لا توجد حزمة خرائط خارجية أو Geocoding |
+| **البريد / التحليلات / APM** | `MISSING` خارجياً | مصادقة المشرف بالبريد وسجلات داخلية فقط | لا مزود `SMTP` أو `GA4/PostHog` أو `Sentry/Uptime` |
 
-**تصنيفات الحالة:** `SOURCE VERIFIED` للمصدر، `CI TESTED` لاختبار معزول، `TEST REPORTED` لتقرير منقول، `LIVE VERIFIED` لدليل Production محدد، `UNVERIFIED` لما لم يثبت حياً، و`PLANNED/MISSING` لما لم ينفذ. لا تعمم تحقق عنصر على بقية التكامل.
+---
 
-## 2. Supabase
+## 2. منصة Supabase السحابية
 
-### 2.1 العملاء وحدود الثقة
+### 2.1 حدود الثقة في عملاء الربط
 
-- عميل المتصفح في `src/lib/supabase.ts` يستخدم `VITE_SUPABASE_URL` و`VITE_SUPABASE_ANON_KEY`؛ غياب الإعداد لا يؤدي إلى بيانات وهمية.
-- العميل الخادمي في `src/server/supabaseAdmin.ts` يستخدم `SUPABASE_URL` و`SUPABASE_SERVICE_ROLE_KEY`. مفتاح Service Role يتجاوز RLS ويظل خادمياً.
-- `SUPABASE_ANON_KEY` في `.env.example` غير مستهلك وفق الجرد المصدري؛ المتغير المستخدم للمتصفح هو `VITE_SUPABASE_ANON_KEY`.
+- **عميل المتصفح (`src/lib/supabase.ts`):** يستهلك `VITE_SUPABASE_URL` و`VITE_SUPABASE_ANON_KEY` ويقتصر على العمليات العامة والمصرح بها؛ غياب الإعداد لا يفعّل بيانات وهمية.
+- **العميل الخادمي (`src/server/supabaseAdmin.ts`):** يستهلك `SUPABASE_URL` و`SUPABASE_SERVICE_ROLE_KEY` لتنفيذ مهام الخادم المخولة دون كشف المفتاح للمتصفح.
+- **ملاحظة متغيرات القالب:** وجود `SUPABASE_ANON_KEY` في `.env.example` غير مستهلك حالياً في الكود، إذ يعتمد المتصفح على `VITE_SUPABASE_ANON_KEY`.
+- **اعتماد الحماية الخادمية:** يعتمد `Rate Limiting` في الإنتاج على استدعاء RPC سحابي لـSupabase ضمن سياسة `Fail-Closed`؛ وتفاصيل خوارزمياته وضوابطه مملوكة للمرجع [06](./06_SECURITY_AND_INVARIANTS.md).
 
-### 2.2 قاعدة البيانات وRealtime وStorage
+### 2.2 التخزين السحابي (`Storage`) والبث (`Realtime`)
 
-- يحتوي المصدر على 23 Migration (`0001–0023`)، وملف `seed.sql` منفصل، و15 اختبار SQL مرقّماً (`01–14` مع تكرار `03_`) + `phase_receipt_atomic_contract.sql` في `supabase/test/`.
-- Production: سجل الترحيلات 20/20 (`0001–0020`) متحقق؛ الكائنات المختارة من 0012–0020 متحققة من حيث الوجود؛ وفهرس `uniq_booking_bank_transfer_ref` فريد وصالح وجاهز. الترحيلات `0021–0023` وحاوية `agency-logos` غير مثبتة على Production بعد (`UNVERIFIED`).
-- `payment-receipts` خاصة للوصولات، بينما `car-photos` و`agency-logos` عامة القراءة للصور والشعارات وفق المصدر (الرفع إلى `agency-logos` خادمي حصراً عبر `service_role`). وجود تعريفات SQL لا يثبت إعداد Storage الحي.
-- يبث `trg_bookings_broadcast_event` تحديثات الحجز عبر `karya:booking-events`. Realtime ليس بديلاً عن التحقق من سياسات الوصول أو تحليلات المنتج.
+- **حاويات التخزين:** `payment-receipts` حاوية خاصة لا تُعرض إلا بروابط موقعة مؤقتة من الخادم، بينما `car-photos` و`agency-logos` عامتا القراءة لصور السيارات وشعارات الوكالات (مع حصر رفع وحذف الشعارات خادمياً عبر `service_role`). وجود التعريفات في المصدر لا يثبت تهيئة الحاويات حياً.
+- **قناة البث:** يرسل مشغل قاعدة البيانات `trg_bookings_broadcast_event` إشعارات `booking_updated` عبر قناة `karya:booking-events` دون تضمين بيانات شخصية؛ ويبقى البث إشعار تحديث لا مصدراً للحقيقة.
 
-### 2.3 Rate Limiting والفشل الآمن
+*(لجرد الترحيلات الكامل والأدلة الحية لقاعدة البيانات راجع [05](./05_DATABASE_AND_MIGRATIONS.md) و[20](./20_ENGINEERING_EVIDENCE_COLLECTION.md).)*
 
-- يستخدم الخادم HMAC-SHA-256 مع `RATE_LIMIT_SECRET` ثم RPC في Supabase.
-- في Production، غياب العميل أو فشل RPC أو الاستجابة غير الصالحة يؤدي إلى Fail-Closed، عادةً 503؛ لا رجوع إلى مخزن الذاكرة المحلي.
-- `rateLimitStore` محصور بالتطوير والاختبارات غير الإنتاجية.
-- عنوان IP غير الموثوق أو `unknown` لا يعامل كعنوان موثوق. التفاصيل في [06](./06_SECURITY_AND_INVARIANTS.md).
+---
 
-## 3. Vercel والتشغيل والاختبارات
+## 3. الاستضافة والجدولة وGitHub Actions
 
-### 3.1 الاستضافة ومسارات API
+- **استضافة Vercel:** يحدد `vercel.json` إعادة كتابة SPA، الترويسات، وجدولة `/api/cron/expire-bookings`. يظل ربط حساب Vercel، وتطابق الخطة مع تردد الجدولة (كل عشر دقائق)، وتفعيل `Cron` الفعلي في الإنتاج `UNVERIFIED` (أو يتطلب مجدولاً خارجياً محمياً بـ`CRON_SECRET`).
+- **التكامل المستمر (`GitHub Actions`):** يشغّل `.github/workflows/ci.yml` بيئة اختبارات معزولة؛ ولا يملك صلاحية نشر مستمر (`CD`) أو اتصال بقاعدة Production.
 
-- يضم المصدر 16 مسار API، ويقدم `server.ts` مسار Express مستقلاً.
-- يحدد `vercel.json` الترويسات وإعادة كتابة SPA وجدولة `/api/cron/expire-bookings` كل عشر دقائق.
-- فحص `CRON_SECRET` يتم عند الطلب؛ وجود الجدولة في Git لا يثبت تفعيلها في حساب Vercel.
-- يجب التحقق من خطة Vercel الفعلية قبل اعتماد تردد Cron؛ المجدول الخارجي يحتاج مصادقة Bearer.
+*(تفاصيل أوامر البناء، سجلات تشغيل CI، وإعدادات Cron والنشر والتراجع مملوكة للمرجع [15](./15_DEVOPS_AND_INCIDENT_RESPONSE.md).)*
 
-### 3.2 CI والاختبارات
+---
 
-- Workflow `.github/workflows/ci.yml` يشغل فحص TypeScript والبناء وVitest، ثم Supabase محلية معزولة لتطبيق الترحيلات واختبارات PostgreSQL.
-- Run [48511255953](https://github.com/oumali365/KARYA.V3/actions/runs/48511255953) اجتاز `build-and-test` و`database-integration`، وطبق 0001–0020 على قاعدة نظيفة معزولة وشغل اختبارات PostgreSQL.
-- هذا CI لا يتصل بقاعدة Production ولا ينشر التطبيق. لا تخلط تشغيله مع فحص Production المستقل.
+## 4. خدمات Google والخطوط والفهرسة
 
-### 3.3 متطلبات الأسرار
+### 4.1 Google Gemini (`MISSING` / `PLANNED`)
 
-- `ADMIN_SESSION_SECRET` و`RATE_LIMIT_SECRET` يتطلبان قيماً صالحة بطول 32 محرفاً على الأقل وفق المرجع الأمني.
-- `CRON_SECRET` يحمي مهمة Cron عبر Bearer.
-- لا تضع أسرار الخادم في `VITE_*`؛ إعدادات Vercel الفعلية والنطاق والخطة ما تزال UNVERIFIED.
+يُعلن ملف `metadata.json` عن قدرة Gemini، غير أن المستودع لا يحتوي على مكتبة `@google/genai` أو أي استدعاء `Gemini` / `OCR`، ولا يتضمن `.env.example` مفتاح `GEMINI_API_KEY`. تُعامل هذه القدرة كمخططة وغير متاحة حتى تُنفذ وتُختبر.
 
-## 4. خدمات Google وSEO
+### 4.2 الخطوط وSearch Console
 
-### 4.1 Gemini
+- **Google Fonts:** يحمّل `index.html` خطوط `Cairo` و`IBM Plex Mono` و`Plus Jakarta Sans` عبر شبكة Google CDN.
+- **Search Console والفهرسة:** يوفر المصدر `public/robots.txt` وقواعد Canonical وMeta، بينما تبقى ملكية النطاق عبر DNS وربط `GSC` وخريطة `/sitemap.xml` مهامَ معلقة يملك تفاصيلها المرجع [10](./10_PHASE2_SEO_OPERATIONS_AND_CLOSURE.md).
 
-يعلن `metadata.json` قدرة Gemini، لكن لا توجد SDK أو استدعاءات Gemini/OCR في `package.json` أو `src/` أو `api/`، ولا `GEMINI_API_KEY` في القالب. التكامل MISSING برمجياً وPLANNED فقط؛ لا تعرضه كقدرة متاحة.
+---
 
-### 4.2 الخطوط وSEO وSearch Console
+## 5. قنوات التواصل والدفع والموقع والـQR
 
-- يحمل `index.html` خطوط Cairo وIBM Plex Mono وPlus Jakarta Sans من Google Fonts.
-- `public/robots.txt` يتيح فهرسة الصفحات العامة ويحجب API؛ توجد Metadata وCanonical وترويسات Robots وفق المصدر.
-- `/sitemap.xml` غير منفذ وفق المصدر ويعيد 404 مع noindex.
-- لا يوجد دليل ربط Google Search Console أو Analytics. التحقق من النطاق عبر DNS وإعداد GSC إجراء مالك معلق.
+### 5.1 قناة WhatsApp
 
-## 5. التواصل والدفع والموقع
+- يعتمد الربط الحالي على فتح روابط `wa.me` برسائل جاهزة يرسلها المشرف أو العميل يدوياً؛ لا يوجد ربط مع `WhatsApp Cloud API` أو `Webhooks` أو إرسال رمز تحقق `OTP`.
+- **ضابط الخصوصية والاتساق:** يجب تقليل البيانات الشخصية في الروابط الخارجية، كما يلزم تصحيح التسمية القديمة `90%` في قالب رسالة الإدارة لتعكس المبلغ الصادر من `agency_payout_amount` دون الإيحاء بنسبة عمولة ثابتة.
 
-### 5.1 WhatsApp
+### 5.2 المدفوعات والتحويل البنكي
 
-- الموجود روابط `wa.me` ورسائل حجز يفتحها المشرف ويرسلها يدوياً؛ لا Cloud API أو Webhooks أو OTP أو إرسال آلي مثبت.
-- توجد تسمية قديمة `90%` في رسالة الإدارة، رغم أن القيمة الرقمية مصدرها `agency_payout_amount`. لا تمثل نسبة مالية ثابتة.
-- قلل البيانات الشخصية في الروابط الخارجية؛ فتح الرابط لا يثبت الإرسال أو التسليم.
+- لا توجد بوابة دفع إلكترونية أو مطابقة مصرفية فورية أو صرف آلي؛ يعتمد النظام على التحويل البنكي اليدوي ومراجعة الوصولات، مع تحذير صريح من استخدام حسابات `seed.sql` التجريبية.
 
-### 5.2 التحويل البنكي والمدفوعات
+### 5.3 الموقع الجغرافي ورمز `QR`
 
-- يعتمد الأداء على التحويل البنكي اليدوي وحسابات `platform_banks`، مع اعتماد الوصولات والاستردادات يدوياً.
-- بيانات البنوك في `seed.sql` تجريبية ولا تستخدم لاستقبال أموال حقيقية.
-- واجهة `BookingModal.tsx` عبر `BankTransferCheckout.tsx` تجمع مرجع التحويل واسم المرسل ونوع القناة، وتمرر المعاملات الثمانية إلى `submit_payment_receipt`. Migration 0020 تفرض المرجع والاسم خادمياً في المصدر.
-- Migration 0020 مسجلة في Production ضمن سجل 20/20، لكن مراجعة تعريف الدالة وصلاحياتها وسلوكها الحي لم تكتمل؛ لا تستنتج من السجل وحده تحقق الدفع.
-- العمولة الافتراضية 10% قابلة للتخصيص لكل وكالة وتحسب على الكراء دون الضمانة. المرجع المالي [07](./07_FINANCIAL_POLICY.md).
+- **الموقع الجغرافي:** يعتمد على `navigator.geolocation` وقائمة المدن وحساب `Haversine` محلياً دون مزود خرائط خارجي أو `Geocoding` أو `PostGIS`؛ والمطابقة الأساسية في البحث نصية حسب المدينة ولا تُقدَّم كبحث جغرافي دقيق بالخرائط.
+- **توليد رمز `QR`:** تعتمد بطاقة الحجز الموثّقة على مكتبة `qrcode` المحلية لتوليد رمز `QR` داخل التطبيق دون أي اتصال بخدمات توليد خارجية.
 
-### 5.3 الموقع والخرائط
+---
 
-يستخدم المتصفح `navigator.geolocation` وقائمة المدن ودالة Haversine. لا توجد SDK خرائط أو Geocoding أو PostGIS أو تتبع مركبات. ومع أن `get_nearby_cars` تقبل نصف قطر، فإن المطابقة الموثقة تعتمد المدينة نصياً؛ لا توصف كبحث جغرافي دقيق.
+## 6. قدرات خارجية مفقودة ومتطلبات الأسرار
 
-## 6. بقية الاعتماديات ومتغيرات البيئة
+- **البريد الإلكتروني (`SMTP`):** يُستخدم البريد لمصادقة المشرفين عبر `Supabase Auth` فقط؛ لا توجد مكتبة أو مزود خارجي لإرسال الإشعارات البريدية.
+- **التحليلات والمراقبة الخارجية:** لا يوجد ربط مع `GA4` أو `PostHog` أو `Plausible` أو `Sentry` أو `Datadog` أو `Uptime` خارجي؛ تقتصر الرؤية الحالية على أدوات داخلية (`/api/health` و`X-Correlation-Id` و`audit_logs` و`get_operational_metrics`).
+- **مفاتيح المزودين والبيئة:** يملك المرجع [03](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) جرد `.env.example` الكامل (`12` إدخالاً)، ويملك [06](./06_SECURITY_AND_INVARIANTS.md) شروط الأسرار. مفاتيح المزودين غير المنفذين (`GEMINI_API_KEY`، `SMTP`، `Sentry`، `WhatsApp Cloud API`) غير موجودة في القالب ولا يجب عرض خدماتها كمتاحة.
 
-### 6.1 البريد والتحليلات والمراقبة
+---
 
-- لا توجد مكتبة إرسال بريد أو SMTP؛ البريد مستخدم لمصادقة المشرف عبر Supabase Auth.
-- توجد أدوات داخلية مثل `/api/health` و`X-Correlation-Id` و`audit_logs` و`get_operational_metrics` وسجلات Cron.
-- Health يثبت استجابة المسار فقط، ولا يثبت اتصال Supabase أو جاهزية كل الخدمات.
-- لا تكامل مثبت مع GA4 أو PostHog أو Plausible أو Sentry أو Datadog أو Uptime خارجي.
+## 7. الفجوات وسجل التغييرات
 
-### 6.2 متغيرات `.env.example`
+### 7.1 فجوات التكامل المفتوحة
 
-يحتوي القالب على 12 إدخالاً وفق الجرد:
+1. **بيئة Supabase الحية:** استكمال فحص الحاويات وسياسات `Storage` و`Realtime` وتعريفات الدوال بعد `0001–0020` وتطبيق `0021–0023`.
+2. **Vercel وCron وSEO:** إثبات الربط السحابي وتفعيل الجدولة وتوثيق ملكية النطاق و`GSC`.
+3. **القدرات المفقودة (`MISSING`):** الدفع الإلكتروني، إرسال البريد، `Gemini/OCR`، الخرائط، وأدوات التحليلات والمراقبة الخارجية.
+4. **معالجة `WhatsApp`:** تحديث القالب المالي القديم وتقليل `PII` في الروابط.
 
-| الفئة | المتغيرات |
-|---|---|
-| عامة للمتصفح | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SUPPORT_WHATSAPP`, `VITE_SITE_URL` |
-| خادمية | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PIN`, `ADMIN_SESSION_SECRET`, `CRON_SECRET`, `RATE_LIMIT_SECRET`, `ALLOWED_ORIGINS` |
-| غير مستهلك وفق المصدر | `SUPABASE_ANON_KEY` |
+### 7.2 سجل التغييرات
 
-لا تضع أسرار الخادم في المتصفح. مفاتيح Gemini وWhatsApp Cloud API وSMTP وSentry غير موجودة حالياً.
+| الإصدار | التاريخ | التغيير |
+|---|---|---|
+| `2.0` | `2026-12-13` | إعادة سياقة المرجع ضمن نطاقه المملوك (SSOT): إزالة جرد الترحيلات الكامل وتفاصيل `Rate Limiting` وعدد مسارات `API` وجدول `.env.example` وحزم الواجهة الأساسية (المحالة إلى `03`/`05`/`06`/`15`/`20`)، والتركيز على المزودين الخارجيين وحدود الربط والفجوات. |
+| `1.9` | `2026-12-13` | مزامنة المصدر (`0021–0023` و`agency-logos` و`qrcode` المحلية) وتحديد نطاق Production عند `0001–0020`. |
 
-### 6.3 حزم التطبيق الأساسية
-
-تعتمد المنظومة على React 19 وVite وTypeScript وExpress وSupabase JS وTailwind و`qrcode` (لتوليد رمز QR محلياً دون اتصال خارجي) وVitest وTesting Library. راجع `package.json` للإصدارات؛ تثبيت حزمة لا يثبت تفعيل خدمة خارجية.
-
-## 7. الحدود والمخاطر المفتوحة
-
-1. **Production:** سجل migrations 20/20 متحقق، والكائنات المختارة والفهرس ضمن نطاق محدد؛ تعريفات الدوال وصلاحياتها ومشغلات الضمانة وStorage وRealtime ما تزال بحاجة إلى استكمال الفحص.
-2. **Vercel وCron:** الربط والنشر والخطة والتفعيل الحي غير مثبتة.
-3. **Rate Limiting:** يجب الحفاظ على Fail-Closed؛ لا رجوع إلى الذاكرة في Production.
-4. **Gemini:** تصريح metadata لا يقابله تنفيذ.
-5. **WhatsApp:** إرسال يدوي، مع بيانات شخصية وتسمية مالية قديمة تحتاج معالجة مصدرية.
-6. **الدفع:** لا بوابة دفع أو مطابقة مصرفية فورية أو صرف آلي مثبت.
-7. **SEO والتحليلات:** ملكية النطاق وGSC وأدوات التحليلات الخارجية غير مثبتة.
-8. **الاستعادة والمراقبة:** النسخ الاحتياطي وPITR واختبارات الاستعادة والتنبيهات الخارجية غير مثبتة؛ راجع [15](./15_DEVOPS_AND_INCIDENT_RESPONSE.md).
-
-**حالة المرجع:** `approved_with_reconciliation_notes` — `v1.9` (`2026-12-13`). يعكس التحديث أدلة المصدر (بما فيها `0021–0023` وحاوية `agency-logos` و`16` مسار API وحزمة `qrcode` المحلية) والتحقق الحي المحدود عند `0001–0020`؛ ولا يعلن اكتمال تكاملات Production.
+**حالة المرجع:** `approved_with_reconciliation_notes` — `v2.0`. هذا المرجع مالك لجرد التكاملات الخارجية وحالتها دون تكرار المواصفات الداخلية للنظام.

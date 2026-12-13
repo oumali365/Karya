@@ -1,164 +1,154 @@
 # دليل تشغيل Supabase وربطه مع Vercel — Karya
 
-هذا الدليل يوضح كيفية تجهيز اتصال Karya بـ Supabase ثم ربط المستودع بـ Vercel والتحقق من النشر. التفاصيل الهندسية الكاملة وسياسات الأمن والبيانات تبقى في مراجع `docs/karya-technical-references/`.
+> **الملكية (SSOT التشغيلي):** هذا الدليل يوضح بنية مجلد `supabase/`، كيفية تنفيذ الترحيلات واختبارات `SQL` محلياً، إعدادات `Supabase` (التخزين والبث وRLS)، قائمة الفحص السابقة للنشر (`Read-Only Preflight`)، ربط `Vercel` ومتغيرات البيئة، وضوابط التشغيل الآمن. التفاصيل الهندسية الكاملة محفوظة في `docs/karya-technical-references/`.
 
-> **الحالة الحالية — 2026-12-13:** مستودع Karya يحتوي على 23 migration (`0001–0023`). سجل Supabase Production الذي فُحص يسجل الإصدارات `0001–0020`، كما تأكد وجود مجموعة الكائنات المختارة من `0012–0020`، وصحة فهرس `uniq_booking_bank_transfer_ref` وتفعيله. الترحيلات `0021–0023` وحاوية `agency-logos` موجودة في المصدر ولم تُثبت على Production بعد. هذا لا يثبت بعد تطابق جميع تعريفات الدوال وصلاحياتها أو حالة مشغلات الضمانة. ربط Vercel ونشر التطبيق لم يُتحقق منهما بعد.
+---
 
-## 1. المراجع الأساسية
+## 1. المراجع الأساسية المرتبطة
 
-- [معمارية النظام](../docs/karya-technical-references/03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md)
+- [معمارية النظام والبيئة](../docs/karya-technical-references/03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md)
 - [قاعدة البيانات والترحيلات](../docs/karya-technical-references/05_DATABASE_AND_MIGRATIONS.md)
 - [الأمن وثوابت النظام](../docs/karya-technical-references/06_SECURITY_AND_INVARIANTS.md)
 - [مراحل البناء والجاهزية](../docs/karya-technical-references/08_BUILD_PHASES_AND_READINESS.md)
 - [SEO وCanonical](../docs/karya-technical-references/10_PHASE2_SEO_OPERATIONS_AND_CLOSURE.md)
 - [التكاملات الخارجية](../docs/karya-technical-references/14_THIRD_PARTY_INTEGRATIONS.md)
 - [DevOps والاستجابة للحوادث](../docs/karya-technical-references/15_DEVOPS_AND_INCIDENT_RESPONSE.md)
-- [جمع الأدلة الهندسية](../docs/karya-technical-references/20_ENGINEERING_EVIDENCE_COLLECTION.md)
+- [منهجية الإثبات وسجل التحقق الهندسي](../docs/karya-technical-references/20_ENGINEERING_EVIDENCE_COLLECTION.md)
+- [دليل تهيئة أول مسؤول منصة](../docs/ADMIN_BOOTSTRAP_RUNBOOK.md)
 
-## 2. فحوص المصدر قبل الربط
+---
 
-المتطلبات المعتمدة في المشروع: Node.js 22.x وnpm.
+## 2. بنية مجلد `supabase/`
 
-```bash
-npm ci
-npm run lint
-npm test
-npm run build
+```text
+supabase/
+├── migrations/         # سجل تغييرات PostgreSQL بصيغة Append-Only (0001–0023)
+├── seed.sql            # بيانات مرجعية أساسية للتطوير والاختبار المحلي (لا يُشغّل على الإنتاج)
+└── test/               # ملفات اختبارات SQL المرقّمة (01–14 مع تكرار 03_) + سكربتات التزامن
 ```
 
-- `npm run lint` ينفذ `tsc --noEmit`.
-- `npm test` ينفذ `vitest run`.
-- `npm run build` ينفذ `vite build` ويخرج ملفات الواجهة إلى `dist/`.
+### تنفيذ الترحيلات واختبارات `SQL` محلياً (على بيئة معزولة)
 
-نجح GitHub Actions بعد دمج الإصلاحات الأخيرة في فحوص البناء والاختبارات، وفي تشغيل سلسلة migrations كاملة على PostgreSQL معزولة واختبارات PostgreSQL. سجل التشغيل: [CI Run 48511255953](https://github.com/oumali365/KARYA.V3/actions/runs/48511255953). هذا دليل CI وليس دليلاً على تشغيل التطبيق في Vercel أو على صحة كل إعداد حي.
+للتأكد من سلامة المخطط واختبارات `SQL` محلياً باستخدام `PostgreSQL` معزولة و`psql`:
 
-## 3. حالة قاعدة بيانات Supabase Production
+1. أنشئ قاعدة بيانات نظيفة محلياً.
+2. طبّق الترحيلات بالترتيب المتسلسل من `0001` إلى `0023`:
+   ```bash
+   for f in supabase/migrations/*.sql; do psql "postgresql://..." -f "$f"; done
+   ```
+3. شغّل اختبارات `SQL` في مجلد `supabase/test/` تباعاً لاجتياز قيود `RLS` ودورة الحياة والمال:
+   ```bash
+   for f in supabase/test/*.sql; do psql "postgresql://..." -f "$f"; done
+   ```
+4. لتشغيل اختبارات التزامن للإرسال الذري:
+   ```bash
+   bash supabase/test/run_receipt_concurrency.sh
+   ```
 
-### الترحيلات
+> **تحذير صارم:** لا تشغّل هذه الأوامر أو ملفات `seed.sql` أو اختبارات `test/` على قاعدة بيانات `Production` الحية.
 
-- المصدر: `supabase/migrations/0001–0023`.
-- `supabase/seed.sql` ملف بيانات تأسيس منفصل، وليس migration.
-- سجل Production يعرض الإصدارات `0001–0020` (أما `0021–0023` فهي ترحيلات أمامية جديدة في المصدر ولم تُثبت حياً بعد).
-- تم التحقق من وجود الكائنات المختارة من `0012–0020`.
-- فهرس `uniq_booking_bank_transfer_ref` في Production فريد وصالح وجاهز؛ ويستخدم `platform_bank_id` مع `UPPER(TRIM(transfer_reference))`، ويستثني الحجوزات ذات الحالة `cancelled` أو `rejected`.
+---
 
-**قاعدة تشغيل إلزامية:** لا تعِد تشغيل أي migration على Production، ولا تستخدم `supabase db reset` أو `seed.sql` أو ملفات `supabase/test/` على قاعدة البيانات الحية. لا تنفذ SQL يغيّر البيانات أثناء إعداد Vercel. أي ترحيل مستقبلي يحتاج مقارنة للسجل والمخطط وخطة تغيير مستقلة.
+## 3. إعداد Supabase (التخزين والحاويات والبث)
 
-### ما لا يزال قيد التحقق الحي
+### 3.1 حاويات `Storage` وحمايتها
 
-لم يُغلق بعد فحص تعريفات الدوال وصلاحيات تنفيذها، وكذلك تفعيل وتعريف مشغلات سياسة الضمانة. لذلك لا نصف التحقق من جميع مكونات Production بأنه مكتمل. نجاح وجود كائن أو تسجيل migration لا يثبت وحده تطابق تعريفه أو صلاحياته.
+| الحاوية (`Bucket`) | نوع الوصول | الضوابط الأمنية وسياسات RLS |
+|---|---|---|
+| `payment-receipts` | خاصة (`Private`) | الوصول حصري للروابط الموقعة المؤقتة الصادرة من الخادم؛ لا توجد قراءة عامة. |
+| `car-photos` | عامة القراءة (`Public`) | مخصصة لعرض صور سيارات الأسطول المعتمدة. |
+| `agency-logos` (`0022`) | عامة القراءة للشعارات | قيود الحماية: حصر الرفع والتعديل والحذف خادمياً عبر `service_role` ومسار مرتبط بهوية الوكالة، حظر صيغة `SVG` منعاً لـ `XSS`، وحد أقصى للحجم `2 MB` وصيغ `PNG/WebP/JPG`. |
 
-## 4. إعداد Vercel وربط GitHub
+### 3.2 قناة البث اللحظي (`Realtime`)
 
-المستودع: `oumali365/KARYA.V3`  
-فرع التطوير والإصدار الحالي: `main`.
+يستخدم النظام قناة `karya:booking-events` لبث تحديثات الحجز (عبر مشغل قاعدة البيانات `trg_bookings_broadcast_event`) دون تمرير بيانات شخصية (`PII`). Realtime للإشعار بالتحديث وليس مصدراً نهائياً للحقيقة.
 
-1. افتح [Vercel New Project](https://vercel.com/new) وسجّل الدخول عبر GitHub.
-2. استورد المستودع `oumali365/KARYA.V3`.
-3. راجع إعدادات المشروع قبل أول نشر:
+---
 
-| الإعداد | القيمة |
-|---|---|
-| Framework Preset | Vite |
-| Root Directory | `./` |
-| Build Command | `npm run build` |
-| Output Directory | `dist` |
-| Install Command | `npm install` أو الإعداد التلقائي المتوافق مع lockfile |
-| Node.js | 22.x |
+## 4. قائمة فحص القراءة فقط قبل أي ترقية إنتاجية (`Read-Only Preflight`)
 
-ملف `vercel.json` موجود في جذر المستودع ويضبط ترويسات الحماية وإعادة توجيه SPA وجدولة Cron. لا تستبدل إعداداته بقواعد عامة أو تضف Rewrite يتجاوز مسارات `/api/`.
+قبل اعتماد أي ترحيل جديد (مثل `0021–0023`) على `Production`، يُشترط إجراء فحص **قراءة فقط** للتأكد من حالة البيئة الحية:
+1. استعلام `supabase_migrations.schema_migrations` للتحقق من الإصدارات المسجلة.
+2. التحقق من تعريفات الدوال الحية و`search_path` وامتيازات التنفيذ (`pg_proc` و`pg_namespace`).
+3. فحص حالة تفعيل مشغلات سياسة الضمانة (`0018`) والكتالوج (`0019`).
+4. التحقق من تكوين حاويات `Storage` وفهرس منع تكرار التحويل `uniq_booking_bank_transfer_ref`.
 
-**ابدأ بإنشاء Preview فقط.** لا تفعّل Production ولا تربط النطاق المخصص في هذه الخطوة. لا تمنح Preview أسرار Supabase Production أو مفاتيحها ذات الصلاحيات العالية؛ الأفضل استخدام مشروع Supabase منفصل للاختبار. إذا لم تتوفر بيئة اختبار منفصلة، أبقِ Preview دون أسرار الإنتاج ولا تنفذ عليه عمليات كتابة.
+---
 
-## 5. متغيرات البيئة
+## 5. إعداد Vercel وربط GitHub
 
-تُضبط من Vercel → Project → Settings → Environment Variables. اختر البيئة المناسبة لكل متغير، ولا ترسل القيم السرية في Git أو المحادثات.
+المستودع: `oumali365/KARYA.V3` | الفرع الرئيسي: `main`.
 
-### متغيرات الواجهة — تُضمّن في حزمة المتصفح
+1. افتح [Vercel New Project](https://vercel.com/new) واستورد المستودع.
+2. اضبط الإعدادات التالية قبل أول نشر:
+   - **Framework Preset:** Vite
+   - **Root Directory:** `./`
+   - **Build Command:** `npm run build`
+   - **Output Directory:** `dist`
+   - **Install Command:** `npm ci`
+   - **Node.js Version:** `22.x`
 
-| المتغير | الاستخدام |
-|---|---|
-| `VITE_SUPABASE_URL` | رابط مشروع Supabase |
-| `VITE_SUPABASE_ANON_KEY` | مفتاح Supabase العام الخاضع لسياسات RLS |
-| `VITE_SUPPORT_WHATSAPP` | رقم الدعم، اختياري |
-| `VITE_SITE_URL` | عنوان الموقع الأساسي؛ يُضبط في Production وفق مرجع SEO |
+ملف `vercel.json` في جذر المستودع يضبط ترويسات حجب الفهرسة (`X-Robots-Tag: noindex, nofollow` لمسارات الإدارة والوكالات وAPI)، وإعادة توجيه مسارات SPA، وجدولة `Cron`.
 
-كل متغير يبدأ بـ `VITE_` قد يصبح مرئياً في المتصفح. لا تضع فيه أي كلمة مرور أو مفتاح سري.
+> **توصية تشغيلية:** ابدأ بإنشاء `Preview` أولاً، ولا تفعّل الإنتاج أو تربط النطاق المخصص قبل نجاح الفحوص الأولية.
 
-### متغيرات الخادم — تبقى سرية
+---
 
-| المتغير | الاستخدام |
-|---|---|
-| `SUPABASE_URL` | رابط Supabase للخادم؛ يمكن أن يسقط إلى `VITE_SUPABASE_URL` عند غيابه |
-| `SUPABASE_SERVICE_ROLE_KEY` | مفتاح خادم حساس جداً ويتجاوز RLS |
-| `ADMIN_PIN` | رمز PIN الإداري وفق إعداد المنصة |
-| `ADMIN_SESSION_SECRET` | توقيع جلسات الإدارة؛ 32 محرفاً على الأقل |
-| `RATE_LIMIT_SECRET` | سر مستقل لمفاتيح HMAC؛ 32 محرفاً على الأقل |
-| `CRON_SECRET` | مصادقة استدعاء نقطة Cron |
+## 6. متغيرات البيئة (`.env.example`)
 
-يمكن توليد أسرار قوية محلياً باستخدام:
+تُضبط من لوحة تحكم Vercel (Project → Settings → Environment Variables):
 
+### أ. متغيرات الواجهة (مكشوفة للمتصفح — تبدأ بـ `VITE_*`)
+- `VITE_SUPABASE_URL`: رابط مشروع Supabase.
+- `VITE_SUPABASE_ANON_KEY`: مفتاح Supabase العام الخاضع لسياسات RLS.
+- `VITE_SUPPORT_WHATSAPP`: رقم دعم الواتساب الاختياري.
+- `VITE_SITE_URL`: عنوان الموقع الأساسي للإنتاج (لـ Canonical SEO).
+
+### ب. متغيرات الخادم (سرية حصراً — لا تُكشف للمتصفح)
+- `SUPABASE_URL`: رابط Supabase للخادم.
+- `SUPABASE_SERVICE_ROLE_KEY`: مفتاح خادم حساس جداً يتجاوز RLS.
+- `ADMIN_PIN`: رمز PIN الإداري.
+- `ADMIN_SESSION_SECRET`: سر توقيع جلسات الإدارة (32 محرفاً على الأقل).
+- `RATE_LIMIT_SECRET`: سر مستقل لـ HMAC Rate Limiting (32 محرفاً على الأقل).
+- `CRON_SECRET`: مصادقة استدعاء نقطة Cron.
+- `ALLOWED_ORIGINS`: النطاقات المسموح لها بالربط أو الطلبات عبر CORS.
+
+*(ملاحظة: مفتاح `SUPABASE_ANON_KEY` في القالب غير مستهلك برمجياً والاعتماد على `VITE_SUPABASE_ANON_KEY`.)*
+
+يمكن توليد الأسرار القوية محلياً عبر:
 ```bash
 openssl rand -hex 32
 ```
 
-أنشئ قيماً مستقلة للأسرار، ولا تستخدم القيمة نفسها لأكثر من غرض. لا تضع `SUPABASE_SERVICE_ROLE_KEY` أو `ADMIN_PIN` أو أسرار الجلسات وCron وRate Limiting ضمن متغيرات `VITE_*`. بعد تغيير أي متغير، أعد Deployment حتى تُطبق القيم الجديدة.
+---
 
-فعّل خيار **Automatically expose System Environment Variables** عند الحاجة إلى `VITE_VERCEL_ENV`. يضبط Vercel متغير الخادم `VERCEL` تلقائياً.
+## 7. نقاط API وجدولة `Cron`
 
-> **قيد معروف:** في التنفيذ الحالي، يستدعي `normalizeRateLimitKey` الدالة `getRateLimitSecret()` قبل دخول `try/catch` في `checkRateLimit`. غياب السر أو قصره قد يسبب استثناءً مباشراً بدلاً من استجابة `503` المنسقة. راجع المرجع الأمني قبل التشخيص؛ لا تعطّل Fail-Closed.
+- مسارات الخادم في `api/` تشمل الفحص الصحي، إدارة الوصولات والإرسال الذري، بطاقة الحجز الموثّقة (`/api/bookings/voucher`)، وأدوات الإدارة والوكالات.
+- مسار الجدولة في `vercel.json`:
+  ```text
+  Path: /api/cron/expire-bookings
+  Schedule: */10 * * * *
+  ```
+  يجب التحقق من خطة Vercel ودعمها للتردد المذكور، والتأكد من إرسال المجدول الخارجي لـ `Authorization: Bearer <CRON_SECRET>`.
 
-## 6. نقاط API وCron
+---
 
-توجد نقاط Serverless في `api/`، وتشمل الصحة، ورفع وإرسال إيصالات الحجوزات، وإصدار بطاقة الحجز الموثّقة (`/api/bookings/voucher`)، وواجهات الإدارة والوكالات (بما فيها شعار الوكالة وحاوية `agency-logos` والتحقق من البطاقة)، ومهمة انتهاء الحجوزات.
+## 8. فحوص ما بعد النشر (بدون أثر كتابي)
 
-يحتوي `vercel.json` على Cron للمسار:
+بعد النشر، نفّذ الفحوص التالية للتأكد من سلامة الاستجابة:
+1. فتح الصفحة الرئيسية `/` والتأكد من تحميل الواجهة.
+2. التحقق من استجابة `GET /api/health` (الرمز 200).
+3. فحص ترويسات `X-Robots-Tag` لمسارات `/admin-portal` و`/agency` و`/api/`.
+4. مراجعة سجلات وظائف Vercel Serverless Functions بحثاً عن أخطاء في الاتصال أو الإعدادات.
 
-```text
-/api/cron/expire-bookings
-Schedule: */10 * * * *
-```
-
-وجود الإعداد في المستودع لا يثبت أن المهمة تعمل في بيئة Vercel. يجب التحقق من ظهور الجدولة وسجلات التشغيل بعد النشر. تشغيل Cron يتأثر بخطة Vercel؛ راجع الخطة الحالية ودليل Vercel قبل اعتماد الجدولة. أي مجدول خارجي بديل يجب أن يرسل `Authorization: Bearer <CRON_SECRET>`.
-
-## 7. فحوص ما بعد النشر
-
-بعد إنشاء Preview أو Production، نفّذ الفحوص غير المدمرة أولاً:
-
-| الفحص | المتوقع / الغرض |
-|---|---|
-| فتح الصفحة الرئيسية `/` | تحميل الواجهة وRTL دون أخطاء |
-| `GET /api/health` | استجابة صحة ناجحة |
-| `GET /api/admin/session` | استجابة جلسة غير مصادق عليها دون كشف بيانات |
-| إعدادات Environment Variables | التأكد من وجود الأسماء المطلوبة دون كشف القيم |
-| سجلات Vercel | مراجعة أخطاء Functions وطلبات API |
-| ترويسات الحماية وCanonical | التأكد من عدم فهرسة المسارات الحساسة ومن صحة عنوان Production |
-
-لا تنفذ في فحص النشر الأولي:
-- إنشاء حجز فعلي أو رفع إيصال على Production.
-- استدعاء Cron يدوياً على Production.
-- اختبار حالات تؤدي إلى تغيير حالة حجز أو بيانات مالية.
-- SQL تجريبي أو أي تعديل مباشر على قاعدة Production.
-
-تحتاج اختبارات الحجز ورفع الإيصال إلى بيانات اختبار مخصصة وموافقة وخطة تنظيف منفصلة.
-
-## 8. تشخيص الأخطاء
-
-- **HTTP 401:** راجع المصادقة ووجود `ADMIN_SESSION_SECRET` أو `CRON_SECRET` حسب المسار.
-- **HTTP 429:** تجاوز حد الطلبات؛ احترم `retryAfterSec`.
-- **HTTP 503:** افحص إعدادات Supabase وأسرار الخادم واتصال RPC وRate Limiting وعنوان IP الموثوق. لا تعطل Fail-Closed ولا تضف fallback غير معتمد لترويسات IP.
-- **عدم ظهور السيارات:** تحقق من اتصال Supabase، ووجود وكالة موثقة وسيارة متاحة ومرتبطة بالكتالوج.
-- **مشكلات Canonical:** راجع `VITE_SITE_URL` وإعدادات بيئة Vercel ومرجع SEO.
-
-لا تعرض الأسرار أو رموز الجلسات أو بيانات العملاء في السجلات أو لقطات الشاشة.
+---
 
 ## 9. سجل التحديث
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
-| v2.5 | 2026-12-13 | مزامنة نطاق المصدر إلى `0001–0023` وحاوية `agency-logos` ومسار `/api/bookings/voucher` مع إبقاء Production مثبتاً عند `0001–0020`. |
-| v2.4 | 2026-12-10 | اختصار الدليل وإزالة تعليمات النشر المتقادمة، وتحديث حالة Production وفق التحقق المستقل من سجل migrations والكائنات المختارة وفهرس مرجع التحويل، واعتماد Preview أولاً قبل Production. |
+| `v2.6` | `2026-12-13` | إعادة هيكلة الدليل ليغطي بنية `supabase/`، خطوات تشغيل الترحيلات واختبارات `SQL` محلياً، تفاصيل حاويات `Storage` (`payment-receipts`، `car-photos`، `agency-logos`)، قائمة الفحص السابقة للنشر (`Preflight`)، ومتغيرات البيئة (`ALLOWED_ORIGINS`) وتصحيح وصف ترويسات `vercel.json` إلى `X-Robots-Tag`. |
+| `v2.5` | `2026-12-13` | مزامنة نطاق المصدر إلى `0001–0023` وحاوية `agency-logos` ومسار بطاقة الحجز. |
 
----
-
-**القاعدة النهائية:** افصل بين نجاح CI والتحقق الحي. لا تعِد تشغيل migrations أو seed على Production، ولا تعتبر ربط GitHub أو نجاح أول Deployment دليلاً على اكتمال جاهزية Karya التشغيلية.
+**القاعدة النهائية:** افصل بين نجاح `CI` والتحقق الحي. لا تعِد تشغيل `migrations` أو `seed.sql` على `Production`، ولا تعتبر نجاح النشر الأول دليلاً على اكتمال التحقق الشامل دون تطبيق قائمة فحص القراءة فقط.
