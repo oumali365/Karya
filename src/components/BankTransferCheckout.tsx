@@ -154,7 +154,15 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
       ext === 'jpg' ||
       ext === 'jpeg' ||
       ext === 'png';
-    const nextPreview = isImg ? URL.createObjectURL(file) : null;
+
+    let nextPreview: string | null = null;
+    if (isImg) {
+      try {
+        nextPreview = URL.createObjectURL(file);
+      } catch {
+        nextPreview = null;
+      }
+    }
     onReceiptSelected(file, nextPreview);
   };
 

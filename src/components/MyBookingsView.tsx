@@ -21,6 +21,7 @@ import {
   Star,
   AlertTriangle,
   QrCode,
+  FileCheck2,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured, formatDH, getCityLabelAr } from '../lib/supabase';
 import { useKaryaRealtimeSync } from '../lib/useKaryaRealtimeSync';
@@ -33,6 +34,12 @@ import {
   getDepositTierInfo,
 } from '../lib/bookingPolicy';
 import { isBookingVoucherEligible } from '../lib/bookingVoucher';
+import {
+  HANDOVER_INSPECTION_ITEMS,
+  calculateHandoverMileage,
+  compareHandoverFuel,
+  formatFuelLevelAr,
+} from '../lib/handoverProtocol';
 import { BookingVoucherModal } from './BookingVoucherModal';
 import { CarImage } from './CarImage';
 import type {
@@ -45,49 +52,7 @@ import type {
 
 const PICKUP_CHECKLIST_STORAGE_KEY = 'karya_pickup_checklist_v1';
 
-interface PickupChecklistItemDef {
-  id: string;
-  title: string;
-  hint: string;
-}
-
-const PICKUP_CHECKLIST_ITEMS: PickupChecklistItemDef[] = [
-  {
-    id: 'exterior_glass',
-    title: 'الهيكل الخارجي والزجاج',
-    hint: 'فحص الصدامات، الأبواب، المرايا والزجاج الأمامي، وتصوير أي خدوش سابقة أمام مسؤول الوكالة.',
-  },
-  {
-    id: 'tires_spare',
-    title: 'الإطارات والعجلة الاحتياطية',
-    hint: 'التأكد من حالة الإطارات الأربعة ووجود العجلة الاحتياطية والرافعة ومفتاح العجلات.',
-  },
-  {
-    id: 'lights_ac',
-    title: 'الأضواء والمسّاحات والتكييف',
-    hint: 'تجربة المصابيح الأمامية والخلفية، إشارات الانعطاف، المسّاحات، وعمل المكيف.',
-  },
-  {
-    id: 'car_papers',
-    title: 'الوثائق القانونية للسيارة',
-    hint: 'التحقق من وجود البطاقة الرمادية، شهادة التأمين سارية المفعول، والفحص التقني داخل السيارة.',
-  },
-  {
-    id: 'safety_kit',
-    title: 'تجهيزات السلامة القانونية',
-    hint: 'التأكد من توفر مثلث التحذير وسترة السلامة داخل الصندوق الخلفي.',
-  },
-  {
-    id: 'contract_docs',
-    title: 'العقد الرسمي والوثائق الشخصية',
-    hint: 'تقديم البطاقة الوطنية ورخصة السياقة (سنتين+ على الأقل) وتوقيع عقد الكراء الرسمي مع الاحتفاظ بنسخة والالتزام بالضمانة المالية المعلنة.',
-  },
-  {
-    id: 'fuel_remaining_pay',
-    title: 'تثبيت العداد والوقود ودفع الـ 90%',
-    hint: 'تأكيد مستوى الوقود وقراءة العداد، وتسليم المبلغ المتبقي (90%) للوكالة بعد المعاينة.',
-  },
-];
+const PICKUP_CHECKLIST_ITEMS = HANDOVER_INSPECTION_ITEMS;
 
 type FuelLevelOption = '1/4' | '1/2' | '3/4' | '4/4';
 
@@ -694,10 +659,16 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const openChecklistForBooking = (booking: CreatedBooking) => {
     const existing = checklistsByCode[booking.booking_code];
     setChecklistTarget(booking);
-    setDraftCheckedIds(existing?.checkedIds ?? []);
-    setDraftOdometer(existing?.odometerKm ?? '');
-    setDraftFuelLevel(existing?.fuelLevel ?? '');
-    setDraftNotes(existing?.notes ?? '');
+    setDraftCheckedIds(
+      existing?.checkedIds?.length
+        ? existing.checkedIds
+        : (booking.delivery_checklist?.checkedIds ?? []),
+    );
+    setDraftOdometer(existing?.odometerKm || booking.delivery_checklist?.odometerKm || '');
+    setDraftFuelLevel(
+      (existing?.fuelLevel || booking.delivery_checklist?.fuelLevel || '') as FuelLevelOption | '',
+    );
+    setDraftNotes(existing?.notes || booking.delivery_checklist?.notes || '');
     setChecklistSavedMsg(null);
     setChecklistCopied(false);
   };
@@ -1300,6 +1271,124 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
                         </div>
                       )}
 
+                    {(booking.delivery_checklist || booking.return_checklist) && (
+                      <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2 text-xs text-emerald-950">
+                        <div className="flex items-center justify-between font-extrabold text-[12px] text-emerald-900 border-b border-emerald-200/80 pb-1.5">
+                          <span className="flex items-center gap-1.5">
+                            <FileCheck2 className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                            <span>محضر فحص وتسليم السيارة المعتمد في المنصة</span>
+                          </span>
+                          <span className="text-[10.5px] font-bold text-emerald-800 bg-white border border-emerald-200 px-2 py-0.5 rounded-md">
+                            معتمد بقاعدة البيانات
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                          {booking.delivery_checklist && (
+                            <div className="bg-white rounded-lg p-2.5 border border-emerald-200/70 space-y-1">
+                              <div className="font-extrabold text-[var(--karya-primary)] flex items-center justify-between">
+                                <span>حالة الاستلام (التسليم):</span>
+                                <span className="font-normal text-slate-400">
+                                  {booking.delivery_checklist.recordedAt
+                                    ? new Date(booking.delivery_checklist.recordedAt).toLocaleDateString('ar-MA')
+                                    : ''}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between text-slate-700">
+                                <span>عداد الكيلومتر:</span>
+                                <strong className="font-mono-tabular text-[var(--karya-primary)]">
+                                  {booking.delivery_checklist.odometerKm
+                                    ? `${Number(booking.delivery_checklist.odometerKm).toLocaleString('ar-MA')} كم`
+                                    : 'غير مسجل'}
+                                </strong>
+                              </div>
+                              <div className="flex items-center justify-between text-slate-700">
+                                <span>مستوى الوقود:</span>
+                                <strong>{formatFuelLevelAr(booking.delivery_checklist.fuelLevel)}</strong>
+                              </div>
+                              <div className="flex items-center justify-between text-slate-700">
+                                <span>النقاط المفحوصة:</span>
+                                <span className="font-mono-tabular font-bold text-emerald-700">
+                                  {booking.delivery_checklist.checkedIds?.length ?? 0}/{HANDOVER_INSPECTION_ITEMS.length}
+                                </span>
+                              </div>
+                              {booking.delivery_checklist.notes && (
+                                <div className="text-[10.5px] text-slate-600 bg-slate-50 rounded p-1 border border-slate-100 mt-1">
+                                  <strong className="text-slate-800">ملاحظات: </strong>
+                                  {booking.delivery_checklist.notes}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {booking.return_checklist ? (
+                            <div className="bg-white rounded-lg p-2.5 border border-emerald-200/70 space-y-1">
+                              <div className="font-extrabold text-[var(--karya-primary)] flex items-center justify-between">
+                                <span>حالة الإرجاع:</span>
+                                <span className="font-normal text-slate-400">
+                                  {booking.return_checklist.recordedAt
+                                    ? new Date(booking.return_checklist.recordedAt).toLocaleDateString('ar-MA')
+                                    : ''}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between text-slate-700">
+                                <span>عداد الكيلومتر:</span>
+                                <strong className="font-mono-tabular text-[var(--karya-primary)]">
+                                  {booking.return_checklist.odometerKm
+                                    ? `${Number(booking.return_checklist.odometerKm).toLocaleString('ar-MA')} كم`
+                                    : 'غير مسجل'}
+                                </strong>
+                              </div>
+                              <div className="flex items-center justify-between text-slate-700">
+                                <span>مستوى الوقود:</span>
+                                <strong>{formatFuelLevelAr(booking.return_checklist.fuelLevel)}</strong>
+                              </div>
+                              <div className="flex items-center justify-between text-slate-700">
+                                <span>النقاط المفحوصة:</span>
+                                <span className="font-mono-tabular font-bold text-emerald-700">
+                                  {booking.return_checklist.checkedIds?.length ?? 0}/{HANDOVER_INSPECTION_ITEMS.length}
+                                </span>
+                              </div>
+                              {booking.return_checklist.notes && (
+                                <div className="text-[10.5px] text-slate-600 bg-slate-50 rounded p-1 border border-slate-100 mt-1">
+                                  <strong className="text-slate-800">ملاحظات: </strong>
+                                  {booking.return_checklist.notes}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="bg-white/60 rounded-lg p-2.5 border border-dashed border-emerald-200 flex flex-col items-center justify-center text-center text-slate-400 space-y-1">
+                              <Clock className="w-4 h-4 text-slate-300" />
+                              <span>في انتظار إرجاع السيارة وتسجيل محضر الإغلاق</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Calculated comparison summary if both exist */}
+                        {booking.delivery_checklist && booking.return_checklist && (() => {
+                          const mileage = calculateHandoverMileage(
+                            booking.delivery_checklist?.odometerKm,
+                            booking.return_checklist?.odometerKm,
+                          );
+                          const fuelComp = compareHandoverFuel(
+                            booking.delivery_checklist?.fuelLevel,
+                            booking.return_checklist?.fuelLevel,
+                          );
+                          return (
+                            <div className="bg-white rounded-lg p-2 border border-emerald-300 text-[11px] flex flex-wrap items-center justify-between gap-1.5 font-bold text-emerald-950">
+                              <span>
+                                {mileage.distanceKm !== null ? (
+                                  <span>المسافة المقطوعة الفعلية: <strong className="font-mono-tabular">{mileage.distanceKm.toLocaleString('ar-MA')} كم</strong> · </span>
+                                ) : null}
+                                <span>{fuelComp.labelAr}</span>
+                              </span>
+                              <span className="text-[10px] text-emerald-700">تمت التسوية بنجاح</span>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-2">
                       {isBookingVoucherEligible(booking.status) && (
                         <button
@@ -1541,6 +1630,30 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 
             {/* Body */}
             <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 space-y-4">
+              {/* Agency Handover Snapshot if available */}
+              {checklistTarget.delivery_checklist && (
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50/80 p-3 space-y-1.5 text-xs text-emerald-950">
+                  <div className="flex items-center justify-between font-extrabold text-[12px]">
+                    <span className="flex items-center gap-1.5 text-emerald-900">
+                      <FileCheck2 className="w-4 h-4 text-emerald-700" />
+                      <span>محضر الوكالة المعتمد في المنصة (مطابقة فورية):</span>
+                    </span>
+                    <span className="text-[10.5px] bg-white border border-emerald-200 px-2 py-0.5 rounded text-emerald-800">
+                      معتمد
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+                    <div>عداد التسليم: <strong className="font-mono-tabular text-emerald-900">{checklistTarget.delivery_checklist.odometerKm || 'غير مسجل'} كم</strong></div>
+                    <div>مستوى الوقود: <strong>{formatFuelLevelAr(checklistTarget.delivery_checklist.fuelLevel)}</strong></div>
+                  </div>
+                  {checklistTarget.delivery_checklist.notes && (
+                    <div className="text-[11px] text-slate-600 bg-white/70 rounded p-1.5 border border-emerald-100">
+                      <strong>ملاحظات الوكالة: </strong>{checklistTarget.delivery_checklist.notes}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Progress Bar */}
               <div className="rounded-lg bg-[var(--karya-bg)] border border-[var(--karya-border)] p-3 space-y-2">
                 <div className="flex items-center justify-between text-xs">

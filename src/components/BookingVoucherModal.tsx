@@ -7,6 +7,10 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  FileCheck2,
+  Fuel,
+  Gauge,
+  Info,
   MapPin,
   Printer,
   QrCode,
@@ -21,6 +25,12 @@ import {
   getBookingStatusLabelAr,
   getDepositTierInfo,
 } from '../lib/bookingPolicy';
+import {
+  calculateHandoverMileage,
+  compareHandoverFuel,
+  formatFuelLevelAr,
+  HANDOVER_INSPECTION_ITEMS,
+} from '../lib/handoverProtocol';
 import { useModalAccessibility } from '../lib/useModalAccessibility';
 import type { BookingVoucherData } from '../types/karya';
 
@@ -267,6 +277,173 @@ export const BookingVoucherModal: React.FC<BookingVoucherModalProps> = ({
               {voucher.rental_terms_snapshot ? ` · شروط الوكالة: ${voucher.rental_terms_snapshot}` : ''}
             </div>
           </div>
+
+          {/* Mutual Digital Vehicle Handover & Return Protocol (محضر المعاينة الرقمي المعتمد) */}
+          {voucher.delivery_checklist || voucher.return_checklist ? (
+            <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--karya-border)] pb-2.5">
+                <div className="flex items-center gap-2">
+                  <FileCheck2 className="w-4 h-4 text-[var(--karya-action)] shrink-0" aria-hidden="true" />
+                  <span className="text-xs sm:text-sm font-extrabold text-[var(--karya-primary)]">
+                    محضر فحص وتسليم السيارة الرقمي المعتمد
+                  </span>
+                </div>
+                <span className="text-[10.5px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                  مسجل بقاعدة بيانات المنصة
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                {/* Delivery Snapshot */}
+                <div className="rounded-lg border border-[var(--karya-border)] bg-white p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[var(--karya-primary)] border-b border-slate-100 pb-1.5">
+                    <span>حالة السيارة عند الاستلام (التسليم)</span>
+                    <span className="text-slate-400 font-normal">
+                      {voucher.delivery_checklist?.recordedAt
+                        ? new Date(voucher.delivery_checklist.recordedAt).toLocaleDateString('ar-MA')
+                        : ''}
+                    </span>
+                  </div>
+
+                  {voucher.delivery_checklist ? (
+                    <div className="space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--karya-text-muted)] flex items-center gap-1">
+                          <Gauge className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                          <span>عداد الكيلومتر:</span>
+                        </span>
+                        <strong className="font-mono-tabular text-[var(--karya-primary)]">
+                          {voucher.delivery_checklist.odometerKm
+                            ? `${Number(voucher.delivery_checklist.odometerKm).toLocaleString('ar-MA')} كم`
+                            : 'غير مسجل'}
+                        </strong>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--karya-text-muted)] flex items-center gap-1">
+                          <Fuel className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                          <span>مستوى الوقود:</span>
+                        </span>
+                        <strong className="text-[var(--karya-text)]">
+                          {formatFuelLevelAr(voucher.delivery_checklist.fuelLevel)}
+                        </strong>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--karya-text-muted)]">نقاط الفحص المؤكدة:</span>
+                        <span className="font-mono-tabular text-[11px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                          {voucher.delivery_checklist.checkedIds?.length ?? 0} من {HANDOVER_INSPECTION_ITEMS.length}
+                        </span>
+                      </div>
+
+                      {voucher.delivery_checklist.notes && (
+                        <div className="text-[11px] text-[var(--karya-text-muted)] bg-slate-50 border border-slate-100 rounded p-1.5 mt-1">
+                          <strong className="text-[var(--karya-text)]">ملاحظات: </strong>
+                          {voucher.delivery_checklist.notes}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-[var(--karya-text-muted)] py-2 text-center">
+                      لم يتم تسجيل محضر التسليم في النظام بعد
+                    </div>
+                  )}
+                </div>
+
+                {/* Return Snapshot */}
+                <div className="rounded-lg border border-[var(--karya-border)] bg-white p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[var(--karya-primary)] border-b border-slate-100 pb-1.5">
+                    <span>حالة السيارة عند الإرجاع</span>
+                    <span className="text-slate-400 font-normal">
+                      {voucher.return_checklist?.recordedAt
+                        ? new Date(voucher.return_checklist.recordedAt).toLocaleDateString('ar-MA')
+                        : ''}
+                    </span>
+                  </div>
+
+                  {voucher.return_checklist ? (
+                    <div className="space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--karya-text-muted)] flex items-center gap-1">
+                          <Gauge className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                          <span>عداد الكيلومتر:</span>
+                        </span>
+                        <strong className="font-mono-tabular text-[var(--karya-primary)]">
+                          {voucher.return_checklist.odometerKm
+                            ? `${Number(voucher.return_checklist.odometerKm).toLocaleString('ar-MA')} كم`
+                            : 'غير مسجل'}
+                        </strong>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--karya-text-muted)] flex items-center gap-1">
+                          <Fuel className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                          <span>مستوى الوقود:</span>
+                        </span>
+                        <strong className="text-[var(--karya-text)]">
+                          {formatFuelLevelAr(voucher.return_checklist.fuelLevel)}
+                        </strong>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--karya-text-muted)]">نقاط الفحص المؤكدة:</span>
+                        <span className="font-mono-tabular text-[11px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                          {voucher.return_checklist.checkedIds?.length ?? 0} من {HANDOVER_INSPECTION_ITEMS.length}
+                        </span>
+                      </div>
+
+                      {voucher.return_checklist.notes && (
+                        <div className="text-[11px] text-[var(--karya-text-muted)] bg-slate-50 border border-slate-100 rounded p-1.5 mt-1">
+                          <strong className="text-[var(--karya-text)]">ملاحظات: </strong>
+                          {voucher.return_checklist.notes}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-[var(--karya-text-muted)] py-2 text-center">
+                      في انتظار إرجاع السيارة وتسجيل محضر الإغلاق
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Calculated Summary when both exist */}
+              {voucher.delivery_checklist && voucher.return_checklist && (() => {
+                const mileage = calculateHandoverMileage(
+                  voucher.delivery_checklist?.odometerKm,
+                  voucher.return_checklist?.odometerKm,
+                );
+                const fuelComp = compareHandoverFuel(
+                  voucher.delivery_checklist?.fuelLevel,
+                  voucher.return_checklist?.fuelLevel,
+                );
+                return (
+                  <div className="rounded-lg bg-emerald-50/80 border border-emerald-200 p-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                      <span className="font-bold text-emerald-950">
+                        خلاصة المطابقة:{' '}
+                        {mileage.distanceKm !== null ? (
+                          <span>المسافة المقطوعة: <strong className="font-mono-tabular">{mileage.distanceKm.toLocaleString('ar-MA')} كم</strong> · </span>
+                        ) : null}
+                        <span>{fuelComp.labelAr}</span>
+                      </span>
+                    </div>
+                    <span className="text-[10.5px] font-extrabold text-emerald-800">
+                      تمت مطابقة المحضر رقمياً
+                    </span>
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-[var(--karya-border)] bg-[var(--karya-bg)]/60 p-3.5 flex items-center gap-2.5 text-xs text-[var(--karya-text-muted)]">
+              <Info className="w-4 h-4 text-[var(--karya-action)] shrink-0" aria-hidden="true" />
+              <span>
+                <strong>محضر الفحص والتسليم المشترك:</strong> يتم تسجيل قراءة العداد ومستوى الوقود و7 نقاط فحص إلكترونياً عند استلام السيارة وإرجاعها لحماية حقوق الطرفين.
+              </span>
+            </div>
+          )}
 
           {/* QR Code & Server Verification Token */}
           <div className="rounded-xl border border-[var(--karya-border)] bg-white p-4 flex flex-col sm:flex-row items-center gap-4">

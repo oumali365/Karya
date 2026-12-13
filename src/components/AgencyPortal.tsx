@@ -37,6 +37,9 @@ import {
   Star,
   ImagePlus,
   QrCode,
+  Gauge,
+  Fuel,
+  FileCheck2,
 } from 'lucide-react';
 import {
   supabase,
@@ -77,6 +80,12 @@ import { FaqSection } from './FaqSection';
 import { CarImage } from './CarImage';
 import { AgencyLogoBadge } from './AgencyLogoBadge';
 import { useModalAccessibility } from '../lib/useModalAccessibility';
+import {
+  HANDOVER_INSPECTION_ITEMS,
+  calculateHandoverMileage,
+  compareHandoverFuel,
+  formatFuelLevelAr,
+} from '../lib/handoverProtocol';
 import type {
   AgencyBookingRecord,
   AgencyProfile,
@@ -2762,6 +2771,7 @@ const AgencyBookingsManager: React.FC<{
   const [odometerKm, setOdometerKm] = useState('');
   const [fuelLevel, setFuelLevel] = useState<'1/4' | '1/2' | '3/4' | '4/4'>('4/4');
   const [checklistNotes, setChecklistNotes] = useState('');
+  const [checkedInspectionIds, setCheckedInspectionIds] = useState<string[]>([]);
   const handoverFormRef = useRef<HTMLFormElement | null>(null);
   const handoverCloseRef = useRef<HTMLButtonElement | null>(null);
 
@@ -2887,6 +2897,11 @@ const AgencyBookingsManager: React.FC<{
       (existing?.fuelLevel as '1/4' | '1/2' | '3/4' | '4/4' | undefined) || '4/4',
     );
     setChecklistNotes(existing?.notes || '');
+    setCheckedInspectionIds(
+      existing?.checkedIds && existing.checkedIds.length > 0
+        ? existing.checkedIds
+        : HANDOVER_INSPECTION_ITEMS.map((item) => item.id),
+    );
     setHandoverModal({ booking, mode });
   };
 
@@ -2895,7 +2910,7 @@ const AgencyBookingsManager: React.FC<{
     if (!handoverModal) return;
 
     const checklist: HandoverChecklistSnapshot = {
-      checkedIds: [],
+      checkedIds: checkedInspectionIds,
       odometerKm: odometerKm.trim(),
       fuelLevel,
       notes: checklistNotes.trim(),
@@ -3157,6 +3172,51 @@ const AgencyBookingsManager: React.FC<{
               ) : (
                 <div className="text-[11px] text-[var(--karya-text-muted)] border-t border-emerald-200/80 pt-2">
                   بيانات العميل محجوبة تلقائياً بعد إغلاق الحجز لحماية الخصوصية.
+                </div>
+              )}
+
+              {/* Verified Handover Protocol Status */}
+              {(voucherVerification.delivery_checklist || voucherVerification.return_checklist) && (
+                <div className="rounded-lg bg-white border border-emerald-200 p-3 space-y-2 text-xs text-emerald-950">
+                  <div className="flex items-center justify-between font-bold text-[11.5px] border-b border-emerald-100 pb-1.5">
+                    <span className="flex items-center gap-1.5">
+                      <FileCheck2 className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                      <span>محضر فحص وتسليم السيارة المسجل في المنصة:</span>
+                    </span>
+                    <span className="text-[10px] text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                      معتمد رقمياً
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                    {voucherVerification.delivery_checklist && (
+                      <div className="bg-slate-50 rounded p-2 border border-slate-100 space-y-0.5">
+                        <div className="font-bold text-slate-800">التسليم:</div>
+                        <div>العداد: <strong className="font-mono-tabular">{voucherVerification.delivery_checklist.odometerKm || 'غير مسجل'} كم</strong></div>
+                        <div>الوقود: <strong>{formatFuelLevelAr(voucherVerification.delivery_checklist.fuelLevel)}</strong></div>
+                        <div>النقاط المفحوصة: <strong>{voucherVerification.delivery_checklist.checkedIds?.length ?? 0}/{HANDOVER_INSPECTION_ITEMS.length}</strong></div>
+                        {voucherVerification.delivery_checklist.notes && (
+                          <div className="text-slate-500 italic truncate mt-0.5">«{voucherVerification.delivery_checklist.notes}»</div>
+                        )}
+                      </div>
+                    )}
+
+                    {voucherVerification.return_checklist ? (
+                      <div className="bg-slate-50 rounded p-2 border border-slate-100 space-y-0.5">
+                        <div className="font-bold text-slate-800">الإرجاع:</div>
+                        <div>العداد: <strong className="font-mono-tabular">{voucherVerification.return_checklist.odometerKm || 'غير مسجل'} كم</strong></div>
+                        <div>الوقود: <strong>{formatFuelLevelAr(voucherVerification.return_checklist.fuelLevel)}</strong></div>
+                        <div>النقاط المفحوصة: <strong>{voucherVerification.return_checklist.checkedIds?.length ?? 0}/{HANDOVER_INSPECTION_ITEMS.length}</strong></div>
+                        {voucherVerification.return_checklist.notes && (
+                          <div className="text-slate-500 italic truncate mt-0.5">«{voucherVerification.return_checklist.notes}»</div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="bg-slate-50/60 rounded p-2 border border-dashed border-slate-200 flex items-center justify-center text-[10.5px] text-slate-400">
+                        لم يتم تسجيل محضر الإرجاع بعد
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -3572,14 +3632,17 @@ const AgencyBookingsManager: React.FC<{
             ref={handoverFormRef}
             onSubmit={handleSubmitHandoverModal}
             onClick={(e) => e.stopPropagation()}
-            className="bg-[var(--karya-surface)] w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl border border-[var(--karya-border)] shadow-2xl p-5 space-y-4"
+            className="bg-[var(--karya-surface)] w-full sm:max-w-xl rounded-t-2xl sm:rounded-xl border border-[var(--karya-border)] shadow-2xl p-5 space-y-4 max-h-[92vh] flex flex-col"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--karya-border)] pb-3">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--karya-border)] pb-3 shrink-0">
               <div>
-                <h3 id="handover-modal-title" className="text-base font-extrabold text-[var(--karya-primary)]">
-                  {handoverModal.mode === 'deliver'
-                    ? 'توثيق تسليم السيارة للعميل'
-                    : 'توثيق إرجاع السيارة وإغلاق الحجز'}
+                <h3 id="handover-modal-title" className="text-base font-extrabold text-[var(--karya-primary)] flex items-center gap-2">
+                  <FileCheck2 className="w-4 h-4 text-[var(--karya-action)]" aria-hidden="true" />
+                  <span>
+                    {handoverModal.mode === 'deliver'
+                      ? 'محضر فحص وتسليم السيارة (بداية الكراء)'
+                      : 'محضر فحص وإرجاع السيارة (إنهاء الكراء)'}
+                  </span>
                 </h3>
                 <p className="text-xs text-[var(--karya-text-muted)] mt-0.5 font-mono-tabular">
                   {handoverModal.booking.booking_code} · {handoverModal.booking.car_brand}{' '}
@@ -3598,50 +3661,166 @@ const AgencyBookingsManager: React.FC<{
               </button>
             </div>
 
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
-                  قراءة العداد بالكيلومتر (اختياري)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="مثال: 45200"
-                  value={odometerKm}
-                  onChange={(e) => setOdometerKm(e.target.value)}
-                  className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-sm font-mono-tabular focus:border-[var(--karya-action)] focus:outline-none"
-                />
-              </div>
+            <div className="space-y-3.5 overflow-y-auto pr-1">
+              {/* Return comparison baseline if delivering previously recorded */}
+              {handoverModal.mode === 'return' && handoverModal.booking.delivery_checklist && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 space-y-1.5 text-xs text-blue-950">
+                  <div className="font-bold flex items-center justify-between">
+                    <span>محضر التسليم السابق (مرجع المقارنة):</span>
+                    <span className="text-[11px] text-blue-800 font-mono-tabular">
+                      {handoverModal.booking.delivery_checklist.recordedAt
+                        ? new Date(handoverModal.booking.delivery_checklist.recordedAt).toLocaleDateString('ar-MA')
+                        : ''}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+                    <div>عداد التسليم: <strong className="font-mono-tabular text-blue-900">{handoverModal.booking.delivery_checklist.odometerKm || 'غير مسجل'} كم</strong></div>
+                    <div>وقود التسليم: <strong>{formatFuelLevelAr(handoverModal.booking.delivery_checklist.fuelLevel)}</strong></div>
+                  </div>
+                </div>
+              )}
 
-              <div>
-                <span className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
-                  مستوى الوقود عند {handoverModal.mode === 'deliver' ? 'التسليم' : 'الإرجاع'}
-                </span>
-                <div className="grid grid-cols-4 gap-2">
-                  {(['1/4', '1/2', '3/4', '4/4'] as const).map((lvl) => (
-                    <button
-                      key={lvl}
-                      type="button"
-                      onClick={() => setFuelLevel(lvl)}
-                      className={`min-h-[38px] rounded-lg border text-xs font-mono-tabular font-bold ${
-                        fuelLevel === lvl
-                          ? 'border-[var(--karya-action)] bg-[var(--karya-action-soft)] text-[var(--karya-primary)]'
-                          : 'border-[var(--karya-border)] bg-[var(--karya-bg)] text-[var(--karya-text-muted)]'
-                      }`}
-                    >
-                      {lvl}
-                    </button>
-                  ))}
+              {/* Odometer and Fuel Inputs */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1 flex items-center gap-1">
+                    <Gauge className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                    <span>قراءة العداد (كم)</span>
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="مثال: 45200"
+                    value={odometerKm}
+                    onChange={(e) => setOdometerKm(e.target.value)}
+                    className="w-full min-h-[42px] rounded-lg border border-[var(--karya-border)] px-3 py-2 text-sm font-mono-tabular focus:border-[var(--karya-action)] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <span className="block text-xs font-bold text-[var(--karya-primary)] mb-1 flex items-center gap-1">
+                    <Fuel className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                    <span>مستوى الوقود عند {handoverModal.mode === 'deliver' ? 'التسليم' : 'الإرجاع'}</span>
+                  </span>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(['1/4', '1/2', '3/4', '4/4'] as const).map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => setFuelLevel(lvl)}
+                        className={`min-h-[42px] rounded-lg border text-xs font-mono-tabular font-bold ${
+                          fuelLevel === lvl
+                            ? 'border-[var(--karya-action)] bg-[var(--karya-action-soft)] text-[var(--karya-primary)]'
+                            : 'border-[var(--karya-border)] bg-[var(--karya-bg)] text-[var(--karya-text-muted)] hover:bg-slate-50'
+                        }`}
+                      >
+                        {lvl}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
+              {/* Dynamic Live Mileage and Fuel Comparison upon return */}
+              {handoverModal.mode === 'return' &&
+                handoverModal.booking.delivery_checklist &&
+                (odometerKm.trim() !== '' || fuelLevel) && (() => {
+                  const mileage = calculateHandoverMileage(
+                    handoverModal.booking.delivery_checklist?.odometerKm,
+                    odometerKm,
+                  );
+                  const fuelComp = compareHandoverFuel(
+                    handoverModal.booking.delivery_checklist?.fuelLevel,
+                    fuelLevel,
+                  );
+                  return (
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs space-y-1 text-slate-900">
+                      <div className="flex items-center justify-between font-bold">
+                        <span>خلاصة المقارنة الفورية:</span>
+                        {mileage.isValid && mileage.distanceKm !== null ? (
+                          <span className="font-mono-tabular text-emerald-700">
+                            المسافة: <strong>{mileage.distanceKm.toLocaleString('ar-MA')} كم</strong>
+                          </span>
+                        ) : mileage.warning ? (
+                          <span className="text-amber-700 text-[11px]">{mileage.warning}</span>
+                        ) : null}
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {fuelComp.labelAr}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+              {/* 7-Point Inspection Checklist Items */}
+              <div className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--karya-border)] pb-2">
+                  <span className="text-xs font-bold text-[var(--karya-primary)]">
+                    نقاط الفحص والمعاينة المشتركة ({checkedInspectionIds.length} من {HANDOVER_INSPECTION_ITEMS.length})
+                  </span>
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setCheckedInspectionIds(HANDOVER_INSPECTION_ITEMS.map((i) => i.id))}
+                      className="text-[var(--karya-action)] hover:underline font-bold"
+                    >
+                      تحديد الكل (سليمة)
+                    </button>
+                    <span className="text-slate-300">|</span>
+                    <button
+                      type="button"
+                      onClick={() => setCheckedInspectionIds([])}
+                      className="text-[var(--karya-text-muted)] hover:underline"
+                    >
+                      إلغاء التحديد
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                  {HANDOVER_INSPECTION_ITEMS.map((item) => {
+                    const checked = checkedInspectionIds.includes(item.id);
+                    return (
+                      <label
+                        key={item.id}
+                        className={`flex items-start gap-2.5 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-white border-emerald-300 shadow-2xs'
+                            : 'bg-white/60 border-[var(--karya-border)] opacity-85 hover:opacity-100'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            setCheckedInspectionIds((prev) =>
+                              prev.includes(item.id)
+                                ? prev.filter((id) => id !== item.id)
+                                : [...prev, item.id],
+                            );
+                          }}
+                          className="mt-0.5 rounded text-[var(--karya-action)] focus:ring-[var(--karya-action)]"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold text-[var(--karya-primary)]">{item.title}</div>
+                          <div className="text-[10.5px] text-[var(--karya-text-muted)] leading-tight mt-0.5">
+                            {item.hint}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Notes */}
               <div>
                 <label className="block text-xs font-bold text-[var(--karya-primary)] mb-1">
-                  ملاحظات الحالة والفحص (اختياري)
+                  ملاحظات الحالة والفحص المشترك (اختياري)
                 </label>
                 <textarea
-                  rows={3}
-                  placeholder="حالة الهيكل، الوثائق، أو ملاحظات الاتفاق مع العميل..."
+                  rows={2}
+                  placeholder="حالة الهيكل، خدوش سابقة، الوثائق، أو ملاحظات الاتفاق مع الزبون..."
                   value={checklistNotes}
                   onChange={(e) => setChecklistNotes(e.target.value)}
                   className="w-full rounded-lg border border-[var(--karya-border)] px-3 py-2 text-xs text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
@@ -3650,12 +3829,12 @@ const AgencyBookingsManager: React.FC<{
             </div>
 
             {actionErr && (
-              <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700">
+              <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700 shrink-0">
                 {actionErr}
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--karya-border)]">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--karya-border)] shrink-0">
               <button
                 type="button"
                 disabled={busyId === handoverModal.booking.id}

@@ -184,6 +184,8 @@ export interface BookingVoucherData {
   voucher_verified_count: number;
   voucher_last_verified_at?: string | null;
   qr_token: string;
+  delivery_checklist?: HandoverChecklistSnapshot | null;
+  return_checklist?: HandoverChecklistSnapshot | null;
 }
 
 export interface AgencyVoucherVerificationResult {
@@ -211,6 +213,8 @@ export interface AgencyVoucherVerificationResult {
   agency_logo_url: string | null;
   voucher_verified_count: number;
   voucher_last_verified_at: string;
+  delivery_checklist?: HandoverChecklistSnapshot | null;
+  return_checklist?: HandoverChecklistSnapshot | null;
 }
 
 export interface AgencyProfile {

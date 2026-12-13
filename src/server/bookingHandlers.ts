@@ -649,6 +649,8 @@ export async function handleBookingVoucher(
         payment_verified_at: String(row.payment_verified_at || row.delivery_at),
         voucher_verified_count: Number(row.voucher_verified_count ?? 0),
         voucher_last_verified_at: row.voucher_last_verified_at ?? null,
+        delivery_checklist: row.delivery_checklist ?? null,
+        return_checklist: row.return_checklist ?? null,
         qr_token: qrToken,
       },
       correlationId,

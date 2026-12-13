@@ -1474,6 +1474,8 @@ export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
           ),
           voucher_verified_count: Number(data.voucher_verified_count ?? 1),
           voucher_last_verified_at: String(data.voucher_last_verified_at || new Date().toISOString()),
+          delivery_checklist: data.delivery_checklist ?? null,
+          return_checklist: data.return_checklist ?? null,
         };
 
         return res.json({ ok: true, verification, correlationId });
