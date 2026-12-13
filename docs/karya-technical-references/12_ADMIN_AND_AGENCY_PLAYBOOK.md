@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "12"
 document_status: approved
-version: 2.6
-last_verified: 2026-12-10
+version: 2.7
+last_verified: 2026-12-13
 source_of_truth: actual_code_and_verified_runtime_evidence
 runtime_status: PARTIAL
 ---
@@ -81,11 +81,13 @@ runtime_status: PARTIAL
 
 1. add_car وupdate_car وdelete_car: إدارة السيارات وأسعارها وضماناتها وحالتها.
 2. update_profile وchange_pin وdelete_account: إدارة الملف والحساب.
-3. respond_precheck: قبول الفحص المسبق أو رفضه.
-4. confirm_booking وreject_booking: معالجة طلب الحجز بعد مراجعة الدفع.
-5. ready_for_pickup وconfirm_car_delivery: الجاهزية والتسليم.
-6. mark_rental_in_progress وconfirm_car_return: بدء الكراء وتأكيد الإرجاع.
-7. report_customer_issue: الإبلاغ عن عدم الحضور أو مشكلة في الرخصة، بما يوقف الاسترداد التلقائي إلى حين المراجعة.
+3. request_logo_upload وset_logo: طلب رابط رفع موقّع لشعار الوكالة (PNG/WebP/JPG بحد 2 MB) وحفظه أو إزالته.
+4. respond_precheck: قبول الفحص المسبق أو رفضه.
+5. confirm_booking وreject_booking: معالجة طلب الحجز بعد مراجعة الدفع.
+6. ready_for_pickup وconfirm_car_delivery: الجاهزية والتسليم.
+7. mark_rental_in_progress وconfirm_car_return: بدء الكراء وتأكيد الإرجاع.
+8. report_customer_issue: الإبلاغ عن عدم الحضور أو مشكلة في الرخصة، بما يوقف الاسترداد التلقائي إلى حين المراجعة.
+9. verify_voucher: التحقق من بطاقة الحجز الموثّقة عبر رمز QR الموقّع أو رمز الحجز، مع الالتزام بفحص البطاقة الوطنية والرخصة وتوقيع العقد الرسمي عند التسليم.
 
 تخضع انتقالات الحالات النهائية لقاعدة البيانات؛ راجع [03](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) و[05](./05_DATABASE_AND_MIGRATIONS.md). وجود الإجراء في المصدر لا يثبت تشغيله الحي.
 
@@ -155,9 +157,9 @@ runtime_status: PARTIAL
 
 ### 7.2 الأدلة وحدودها
 
-- **المصدر (SOURCE VERIFIED):** يوثق هذا المرجع وظائف الإدارة والوكالات ومساراتها كما تظهر في المستودع.
-- **CI (CI TESTED):** نجح Run [48511255953](https://github.com/oumali365/KARYA.V3/actions/runs/48511255953) بعد الدمج في build-and-test وdatabase-integration، بما في ذلك تطبيق migrations 0001–0020 على قاعدة نظيفة معزولة وتشغيل اختبارات PostgreSQL.
-- **Production (LIVE VERIFIED — نطاق محدود):** سجل Supabase يسجل migrations 0001–0020؛ كما تحقق وجود كائنات مختارة من 0012–0020، وثبت أن الفهرس uniq_booking_bank_transfer_ref فريد وصالح وجاهز.
+- **المصدر (SOURCE VERIFIED):** يوثق هذا المرجع وظائف الإدارة والوكالات ومساراتها كما تظهر في المستودع (بما فيها ترحيلات `0021–0023`).
+- **CI (CI TESTED):** نجح Run [48511255953](https://github.com/oumali365/KARYA.V3/actions/runs/48511255953) بعد الدمج السابق في build-and-test وdatabase-integration، بما في ذلك تطبيق migrations 0001–0020 على قاعدة نظيفة معزولة وتشغيل اختبارات PostgreSQL.
+- **Production (LIVE VERIFIED — نطاق محدود):** سجل Supabase يسجل migrations 0001–0020؛ كما تحقق وجود كائنات مختارة من 0012–0020، وثبت أن الفهرس uniq_booking_bank_transfer_ref فريد وصالح وجاهز. الترحيلات 0021–0023 غير مثبتة على Production بعد (`UNVERIFIED`).
 - **ما لم يكتمل:** لم يكتمل تدقيق جميع تعريفات الدوال وامتيازاتها وsearch_path وحالة مشغلات الضمانة. لذلك لا يعني سجل 20/20 اكتمال تدقيق قاعدة البيانات أو جاهزية Production.
 - لا يثبت CI إعداد Vercel أو تفعيل Cron أو سلامة Storage وRLS بالكامل. ابدأ أي فحص حي بقراءة فقط، ولا تعِد تطبيق ترحيل مسجل أو تشغّل seed.sql على Production.
 
@@ -175,7 +177,8 @@ runtime_status: PARTIAL
 
 | الإصدار | التاريخ | الملخص |
 |---|---|---|
+| 2.7 | 2026-12-13 | إضافة إجراءات شعار الوكالة (request_logo_upload وset_logo) والتحقق من بطاقة الحجز (verify_voucher)، وتحديث نطاق المصدر إلى 0023 مع بقاء Production عند 0020. |
 | 2.6 | 2026-12-10 | اختصار الأقسام والجداول، تحديث دورة المسودة وبيانات التحويل، وتصحيح حالة Production إلى تحقق محدود للترحيلات 20/20 والكائنات المختارة والفهرس، مع إبقاء التدقيق الحي الشامل غير مكتمل. |
 | 2.5 | 2026-12-10 | توثيق لوحة الإدارة والوكالات والإجراءات والحدود التشغيلية. |
 
-**حالة المرجع:** APPROVED — v2.6. آخر مراجعة للمصدر والأدلة: 2026-12-10. حالة التشغيل العام: PARTIAL؛ والتحقق الحي محدود بالنطاق المبين أعلاه.
+**حالة المرجع:** APPROVED — v2.7. آخر مراجعة للمصدر: 2026-12-13. حالة التشغيل العام: PARTIAL؛ والتحقق الحي محدود بالنطاق المبين أعلاه.

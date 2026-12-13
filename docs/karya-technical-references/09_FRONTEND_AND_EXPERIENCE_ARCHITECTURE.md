@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "09"
 document_status: approved_with_reconciliation_notes
-version: 4.2
-last_verified: 2026-12-10
+version: 4.3
+last_verified: 2026-12-13
 source_of_truth: actual_code
 runtime_status: PARTIAL
 ---
@@ -53,14 +53,14 @@ runtime_status: PARTIAL
 
 ## 2. سجل مكونات React
 
-يحتوي src/components على **20 ملف مكوّن** في الجرد الحالي. هذا عدد الملفات لا عدد الشاشات أو العناصر الداخلية.
+يحتوي src/components على **22 ملف مكوّن** في الجرد الحالي. هذا عدد الملفات لا عدد الشاشات أو العناصر الداخلية.
 
 | المجموعة | الملفات |
 |---|---|
 | البوابات | CustomerPortal، MyBookingsView، AgencyPortal، AdminConsole، AdminPinModal |
 | الإدارة والبنوك | AdminPlatformBanksManager، BankLogo |
-| البحث والعروض | AgencyGroupList، CarOfferCard، CarImage، CitySelector |
-| الحجز والأداء | BookingModal، BankTransferCheckout |
+| البحث والعروض | AgencyGroupList، AgencyLogoBadge، CarOfferCard، CarImage، CitySelector |
+| الحجز والأداء والتوثيق | BookingModal، BankTransferCheckout، BookingVoucherModal |
 | المحتوى والدعم | FaqSection، FloatingWhatsAppButton، Footer، HowItWorksSection، PartnerAgenciesSection، TrustSafetySection |
 | عنصر غير نشط | StagesStatusBoard |
 
@@ -74,7 +74,7 @@ runtime_status: PARTIAL
 - يتيح البحث المدينة والتواريخ والمدة وفلاتر السيارة والسعر والضمانة.
 - CitySelector يعرض مجموعة مدن محددة في الواجهة؛ ولا يعني ذلك أن قاعدة البيانات لا تحتوي مدناً أخرى.
 - filterCarOffers يطبق الفلاتر، ثم groupCarsByAgency يجمع العروض حسب الوكالة ويرتبها وفق مؤشرات التوفر والثقة والتقييم والسعر.
-- AgencyGroupList يعرض مجموعات الوكالات وCarOfferCard يعرض السيارة.
+- AgencyGroupList يعرض مجموعات الوكالات وCarOfferCard يعرض السيارة، ويظهر شعار الوكالة المعتمد عبر AgencyLogoBadge في قوائم الوكالات وبطاقات العروض ونافذة الحجز (مع fallback تلقائي للأحرف عند غياب الشعار أو تعذر تحميله).
 
 ### الحجز والأداء
 
@@ -91,7 +91,7 @@ runtime_status: PARTIAL
 
 ### تتبع الحجوزات
 
-يعرض MyBookingsView الحجوزات المسترجعة بالوسائل المصرح بها، ويدمجها مع سجل محلي مساعد. التخزين المحلي ليس مصدر الحقيقة ولا يثبت ملكية الحجز أو حالته. طلبات الاسترداد والإبلاغ تخضع لأهلية الحجز والتحقق الخادمي.
+يعرض MyBookingsView الحجوزات المسترجعة بالوسائل المصرح بها، ويدمجها مع سجل محلي مساعد. التخزين المحلي ليس مصدر الحقيقة ولا يثبت ملكية الحجز أو حالته. طلبات الاسترداد والإبلاغ تخضع لأهلية الحجز والتحقق الخادمي. كما يتيح المكوّن فتح نافذة بطاقة الحجز الموثّقة (BookingVoucherModal) للحجوزات المؤكدة مالياً وما بعدها، مع رمز QR مولّد محلياً ودعم الطباعة وحفظ PDF عبر أنماط الطباعة (`@media print`).
 
 ## 4. بوابة الوكالة
 
@@ -101,8 +101,8 @@ runtime_status: PARTIAL
 |---|---|
 | dashboard | ملخص النشاط والحجوزات |
 | cars | إدارة أسطول الوكالة |
-| bookings | متابعة الطلبات والتسليم والإرجاع |
-| profile | بيانات الوكالة وإعداداتها |
+| bookings | متابعة الطلبات والتسليم والإرجاع، والتحقق من بطاقة الحجز الموثّقة بالرمز أو QR |
+| profile | بيانات الوكالة وإعداداتها وإدارة شعار الوكالة (PNG/WebP/JPG حتى 2 MB) |
 
 تأتي البيانات من API الوكالة، وتُعاد مزامنتها عند التحديث. وجود زر إجراء لا يضمن نجاحه؛ الخادم وقاعدة البيانات يفرضان الصلاحيات والقيود.
 
@@ -148,8 +148,8 @@ runtime_status: PARTIAL
 ## 9. الصور والأداء
 
 - تُحمّل بوابتا الوكالة والإدارة ديناميكياً.
-- توفر imageCompression.ts ضغط صور السيارات وتغيير حجمها قبل الرفع.
-- يتعامل CarImage مع فشل تحميل الصورة والبديل المرئي.
+- توفر imageCompression.ts ضغط صور السيارات وتغيير حجمها قبل الرفع، وتنظم agencyLogo.ts وbookingVoucher.ts التحقق من ملفات الشعارات ومساراتها وتنسيق بطاقة الحجز ورموزها في الواجهة.
+- يتعامل CarImage وAgencyLogoBadge مع فشل تحميل الصورة والبديل المرئي.
 - لا توجد قياسات ميدانية موثقة لـ Core Web Vitals أو أزمنة التحميل؛ وجود تحسين في المصدر لا يثبت تحسناً رقمياً في Production.
 
 ## 10. SEO داخل التطبيق
@@ -178,16 +178,16 @@ runtime_status: PARTIAL
 
 | المجال | الحالة | الدليل أو الحد |
 |---|---|---|
-| المسارات والمكونات | SOURCE VERIFIED | App.tsx وملفات src/components |
-| تدفق الحجز والأداء | SOURCE VERIFIED | BookingModal وBankTransferCheckout وAPI وRPC |
-| بوابتا الوكالة والإدارة | SOURCE VERIFIED | مكونات البوابات ومسارات الجلسات |
+| المسارات والمكونات | SOURCE VERIFIED | App.tsx وملفات src/components (22 مكوّناً) |
+| تدفق الحجز والأداء والبطاقة الموثّقة | SOURCE VERIFIED | BookingModal وBankTransferCheckout وBookingVoucherModal وAPI وRPC |
+| بوابتا الوكالة والإدارة | SOURCE VERIFIED | مكونات البوابات ومسارات الجلسات وإدارة الشعار والتحقق من البطاقة |
 | التصميم والوصولية والمزامنة | SOURCE VERIFIED | CSS والخطافات المستخدمة |
 | SEO داخل التطبيق | SOURCE VERIFIED | seoMetadata.ts وApp.tsx |
 | اختبار الاستخدام | PARTIAL | لا توجد جلسات قبول موثقة مع مستخدمين |
 | WCAG وCore Web Vitals | UNVERIFIED | لا يوجد تدقيق شامل أو قياس ميداني |
 | نشر الواجهة | UNVERIFIED | مراجعة المصدر لا تثبت حالة Production |
 
-المراجعة مبنية على ملفات main بتاريخ 2026-12-10. لم تُنفذ اختبارات استخدام أو وصولية شاملة أو قياسات أداء ميدانية، ولم يتغير كود التطبيق.
+المراجعة مبنية على ملفات المستودع الحالية بتاريخ 2026-12-13. لم تُنفذ اختبارات استخدام أو وصولية شاملة أو قياسات أداء ميدانية.
 
 ## المراجع المرتبطة
 
@@ -202,7 +202,8 @@ runtime_status: PARTIAL
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| 4.3 | 2026-12-13 | تحديث سجل المكونات إلى 22 ملفاً بإضافة AgencyLogoBadge وBookingVoucherModal، وتوثيق إدارة شعار الوكالة وبطاقة الحجز الموثّقة + QR في MyBookingsView وAgencyPortal. |
 | 4.2 | 2026-12-10 | اختصار التكرار مع الحفاظ على الأقسام الـ12؛ مطابقة المسارات وسجل المكونات مع المصدر؛ توضيح المكوّن غير النشط والتعارض المالي وحدود الإثبات. |
 | 4.1 | 2026-12-10 | توثيق معاملات التحويل وضمانات إلغاء المسودة. |
 
-**حالة المرجع:** APPROVED WITH RECONCILIATION NOTES — v4.2. بنية الواجهة موثقة من المصدر؛ بعض النصوص المالية وتدقيق الوصولية والأداء والتشغيل الحي ما تزال مفتوحة.
+**حالة المرجع:** APPROVED WITH RECONCILIATION NOTES — v4.3. بنية الواجهة موثقة من المصدر؛ بعض النصوص المالية وتدقيق الوصولية والأداء والتشغيل الحي ما تزال مفتوحة.

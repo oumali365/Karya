@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "14"
 document_status: approved_with_reconciliation_notes
-version: 1.8
-last_verified: 2026-12-10
+version: 1.9
+last_verified: 2026-12-13
 source_of_truth: actual_code_and_verified_runtime_evidence
 runtime_status: PARTIAL
 ---
@@ -33,7 +33,7 @@ runtime_status: PARTIAL
 | التكامل | حالة المصدر | ما هو موجود | حالة Production |
 |---|---|---|---|
 | Supabase DB / Auth | IMPLEMENTED | عملاء المتصفح والخادم وRPC والترحيلات | PARTIAL: سجل 20/20 وبعض الكائنات متحققة؛ التدقيق الشامل غير مكتمل |
-| Supabase Storage | IMPLEMENTED | حاويتا `payment-receipts` و`car-photos` في المصدر | UNVERIFIED: الحاويات والسياسات الحية |
+| Supabase Storage | IMPLEMENTED | حاويات `payment-receipts` و`car-photos` و`agency-logos` في المصدر | UNVERIFIED: الحاويات والسياسات الحية |
 | Supabase Realtime | IMPLEMENTED | بث أحداث تحديث الحجز | UNVERIFIED: التشغيل والصلاحيات الحية |
 | Vercel / Serverless / Cron | SOURCE VERIFIED | إعدادات `vercel.json` ومسارات API وCron | UNVERIFIED: الربط والنشر والتفعيل |
 | GitHub Actions | CI TESTED | بناء واختبارات التطبيق وقاعدة Supabase معزولة | Run 48511255953 ناجح؛ لا ينشر إلى Production |
@@ -57,9 +57,9 @@ runtime_status: PARTIAL
 
 ### 2.2 قاعدة البيانات وRealtime وStorage
 
-- يحتوي المصدر على 20 Migration (`0001–0020`)، وملف `seed.sql` منفصل، و12 ملف SQL في `supabase/test/`.
-- Production: سجل الترحيلات 20/20 متحقق؛ الكائنات المختارة من 0012–0020 متحققة من حيث الوجود؛ وفهرس `uniq_booking_bank_transfer_ref` فريد وصالح وجاهز. لا يثبت ذلك مطابقة كل تعريفات الدوال والصلاحيات والمشغلات أو سلوك قاعدة البيانات كاملاً.
-- `payment-receipts` خاصة للوصولات، و`car-photos` عامة القراءة لصور السيارات وفق المصدر. وجود تعريفات SQL لا يثبت إعداد Storage الحي.
+- يحتوي المصدر على 23 Migration (`0001–0023`)، وملف `seed.sql` منفصل، و15 اختبار SQL مرقّماً (`01–14` مع تكرار `03_`) + `phase_receipt_atomic_contract.sql` في `supabase/test/`.
+- Production: سجل الترحيلات 20/20 (`0001–0020`) متحقق؛ الكائنات المختارة من 0012–0020 متحققة من حيث الوجود؛ وفهرس `uniq_booking_bank_transfer_ref` فريد وصالح وجاهز. الترحيلات `0021–0023` وحاوية `agency-logos` غير مثبتة على Production بعد (`UNVERIFIED`).
+- `payment-receipts` خاصة للوصولات، بينما `car-photos` و`agency-logos` عامة القراءة للصور والشعارات وفق المصدر (الرفع إلى `agency-logos` خادمي حصراً عبر `service_role`). وجود تعريفات SQL لا يثبت إعداد Storage الحي.
 - يبث `trg_bookings_broadcast_event` تحديثات الحجز عبر `karya:booking-events`. Realtime ليس بديلاً عن التحقق من سياسات الوصول أو تحليلات المنتج.
 
 ### 2.3 Rate Limiting والفشل الآمن
@@ -73,7 +73,7 @@ runtime_status: PARTIAL
 
 ### 3.1 الاستضافة ومسارات API
 
-- يضم المصدر 14 مسار API، ويقدم `server.ts` مسار Express مستقلاً.
+- يضم المصدر 16 مسار API، ويقدم `server.ts` مسار Express مستقلاً.
 - يحدد `vercel.json` الترويسات وإعادة كتابة SPA وجدولة `/api/cron/expire-bookings` كل عشر دقائق.
 - فحص `CRON_SECRET` يتم عند الطلب؛ وجود الجدولة في Git لا يثبت تفعيلها في حساب Vercel.
 - يجب التحقق من خطة Vercel الفعلية قبل اعتماد تردد Cron؛ المجدول الخارجي يحتاج مصادقة Bearer.
@@ -134,19 +134,19 @@ runtime_status: PARTIAL
 
 ### 6.2 متغيرات `.env.example`
 
-يحتوي القالب على 11 إدخالاً وفق الجرد:
+يحتوي القالب على 12 إدخالاً وفق الجرد:
 
 | الفئة | المتغيرات |
 |---|---|
 | عامة للمتصفح | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SUPPORT_WHATSAPP`, `VITE_SITE_URL` |
-| خادمية | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PIN`, `ADMIN_SESSION_SECRET`, `CRON_SECRET`, `RATE_LIMIT_SECRET` |
+| خادمية | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PIN`, `ADMIN_SESSION_SECRET`, `CRON_SECRET`, `RATE_LIMIT_SECRET`, `ALLOWED_ORIGINS` |
 | غير مستهلك وفق المصدر | `SUPABASE_ANON_KEY` |
 
 لا تضع أسرار الخادم في المتصفح. مفاتيح Gemini وWhatsApp Cloud API وSMTP وSentry غير موجودة حالياً.
 
 ### 6.3 حزم التطبيق الأساسية
 
-تعتمد المنظومة على React 19 وVite وTypeScript وExpress وSupabase JS وTailwind وVitest وTesting Library. راجع `package.json` للإصدارات؛ تثبيت حزمة لا يثبت تفعيل خدمة خارجية.
+تعتمد المنظومة على React 19 وVite وTypeScript وExpress وSupabase JS وTailwind و`qrcode` (لتوليد رمز QR محلياً دون اتصال خارجي) وVitest وTesting Library. راجع `package.json` للإصدارات؛ تثبيت حزمة لا يثبت تفعيل خدمة خارجية.
 
 ## 7. الحدود والمخاطر المفتوحة
 
@@ -159,4 +159,4 @@ runtime_status: PARTIAL
 7. **SEO والتحليلات:** ملكية النطاق وGSC وأدوات التحليلات الخارجية غير مثبتة.
 8. **الاستعادة والمراقبة:** النسخ الاحتياطي وPITR واختبارات الاستعادة والتنبيهات الخارجية غير مثبتة؛ راجع [15](./15_DEVOPS_AND_INCIDENT_RESPONSE.md).
 
-**حالة المرجع:** `approved_with_reconciliation_notes` — `v1.8`. يعكس التحديث أدلة المصدر وCI والتحقق الحي المحدود؛ ولا يعلن اكتمال تكاملات Production.
+**حالة المرجع:** `approved_with_reconciliation_notes` — `v1.9` (`2026-12-13`). يعكس التحديث أدلة المصدر (بما فيها `0021–0023` وحاوية `agency-logos` و`16` مسار API وحزمة `qrcode` المحلية) والتحقق الحي المحدود عند `0001–0020`؛ ولا يعلن اكتمال تكاملات Production.

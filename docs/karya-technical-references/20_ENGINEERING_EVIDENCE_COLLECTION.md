@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "20"
 document_status: approved_with_reconciliation_notes
-version: 3.0
-last_verified: 2026-12-10
+version: 3.1
+last_verified: 2026-12-13
 source_of_truth: actual_code_and_verified_runtime_evidence
 runtime_status: PARTIAL
 ---
@@ -109,6 +109,16 @@ runtime_status: PARTIAL
 
 **روابط التتبع:** [CI Run 48511255953](https://github.com/oumali365/KARYA.V3/actions/runs/48511255953) · [Commit الدفعة التصحيحية](https://github.com/oumali365/KARYA.V3/commit/824c8879b175d4e4ba3e85fe72b786ec0c2f26cc) · [المرجع 05](./05_DATABASE_AND_MIGRATIONS.md).
 
+### 2.7 لقطة الأدلة المحلية — 2026-12-13
+
+| المجال | الدليل | التصنيف |
+|---|---|---|
+| المصدر | 23 Migration من `0001–0023` (إضافة `0022` الشعار و`0023` بطاقة الحجز الموثّقة) و`16` مسار API و`22` مكوّن React و`12` إدخالاً في `.env.example`. | `SOURCE VERIFIED` |
+| الفحص المستهدف والمحلي (`Vitest`) | نجاح `11/11` ملف اختبار مستهدف (`112/112` اختباراً للشعار والبطاقة والأمن)، ونجاح `26/27` ملفاً (`235/237` اختباراً) في `npm test` الكامل؛ الحالتان الفاشلتان محصورتان في `karyaBookingModalReceiptFlow.test.tsx` بسبب توافقية `URL.createObjectURL` مع `Blob` في `jsdom 31`. | `TEST REPORTED` |
+| البناء والأنواع والحزم | نجاح `npm run lint` (`tsc --noEmit`) و`npm run build` (`vite build`)، وفحص الحزم (`qrcode` و`@types/qrcode`) دون ثغرات؛ واستجابة `/api/health` (`200`) و`POST /api/bookings/voucher` غير المصادق (`401`) على الخادم المحلي. | `TEST REPORTED` |
+| اختبارات SQL محلياً | `15` ملف اختبار مرقّماً (`01–14` مع تكرار `03_`) + `phase_receipt_atomic_contract.sql`؛ لم تُشغّل محلياً لغياب `psql` وSupabase CLI. | `UNVERIFIED` محلياً |
+| Production (`0021–0023` و`agency-logos`) | لم تُطبّق أو تُفحص حياً بعد؛ آخر سجل Production مستقل مثبت يبقى عند `0001–0020`. | `UNVERIFIED` على Production |
+
 ---
 
 ## 3. Evidence Validation (تحقق الأدلة)
@@ -213,6 +223,7 @@ runtime_status: PARTIAL
 | العنصر | الحالة | ما يغلق الفجوة |
 |---|---|---|
 | تسجيل migrations 0001–0020 | `LIVE VERIFIED` — Ledger | لا يحتاج إعادة إثبات إلا عند تغير الحالة. |
+| تطبيق وفحص 0021–0023 وحاوية `agency-logos` | `UNVERIFIED` على Production (`SOURCE VERIFIED` محلياً) | ترحيل أمامي معتمد ثم فحص قراءة فقط للسجل والدوال والحاوية. |
 | الكائنات المختارة 0012–0020 | `LIVE VERIFIED` — وجود فقط | فحص التعريفات والامتيازات والسلوك لكل كائن. |
 | فهرس التحويل `uniq_booking_bank_transfer_ref` | `LIVE VERIFIED` — خصائص وتعريف | اختبارات سلوكية لمسار التحويل؛ الفهرس وحده لا يثبتها. |
 | تعريفات الدوال و`search_path` وامتيازات التنفيذ | `UNVERIFIED` جزئياً | استلام نتائج الاستعلام المباشر ومطابقتها مع migrations المصدرية. |
@@ -248,8 +259,9 @@ runtime_status: PARTIAL
 
 | الإصدار | التاريخ | ملخص التغيير |
 |---|---|---|
+| `3.1` | `2026-12-13` | إضافة لقطة الأدلة المحلية 2026-12-13 بعد ترحيلي `0022` و`0023` (23 Migration و27 ملف Vitest)، وتوثيق حالة `0021–0023` و`agency-logos` كـ `UNVERIFIED` على Production. |
 | `3.0` | `2026-12-10` | إعادة تنظيم الدليل واختصار التكرار؛ تحديث الأدلة لتشمل تسجيل migrations 0001–0020 في Production، والكائنات المختارة 0012–0020، وفهرس التحويل؛ توثيق CI Run 48511255953؛ والإبقاء على تدقيق الدوال والصلاحيات ومشغلات الضمانة وبقية عناصر التشغيل غير المكتملة ضمن `UNVERIFIED`. |
 | `2.3` | `2026-12-10` | إضافة لقطة التحقق المحلي 22 ملف Vitest / 210 اختبارات و20 Migration، وتصحيح الروابط وتصنيفات الأدلة. |
 | `2.2` | `2026-12-08` | فصل أدلة Rate Limiting المصدرية عن التقارير السابقة والتحقق الحي المحدود لـ Migration 0011. |
 
-**حالة المرجع:** `approved_with_reconciliation_notes` — `v3.0`. يوثق التحديث نطاق الأدلة المتاحة فقط؛ ولا يعلن اكتمال التدقيق الحي الشامل أو جاهزية Production.
+**حالة المرجع:** `approved_with_reconciliation_notes` — `v3.1`. يوثق التحديث نطاق الأدلة المتاحة فقط؛ ولا يعلن اكتمال التدقيق الحي الشامل أو تطبيق 0021–0023 على Production.

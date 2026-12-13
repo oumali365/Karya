@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "15"
 document_status: approved_with_reconciliation_notes
-version: 1.9
-last_verified: 2026-12-10
+version: 1.10
+last_verified: 2026-12-13
 source_of_truth: actual_code_and_verified_runtime_evidence
 runtime_status: PARTIAL
 ---
@@ -36,8 +36,8 @@ runtime_status: PARTIAL
 |---|---|---|---|
 | TypeScript والبناء | SOURCE VERIFIED / CI TESTED | لا ينطبق كدليل حي | أوامر الفحص والبناء موجودة ونجحت في CI المحدد. |
 | اختبارات التطبيق | CI TESTED | لا يثبت Production | Run 48511255953 ناجح. |
-| اختبارات قاعدة البيانات | CI TESTED | لا يثبت Production | تطبيق 0001–0020 واختبارات PostgreSQL على Supabase معزولة. |
-| سجل الترحيلات | SOURCE VERIFIED | LIVE VERIFIED | 0001–0020 مسجلة في Production؛ إثبات Ledger. |
+| اختبارات قاعدة البيانات | CI TESTED سابقاً (`0001–0020`)؛ `0021–0023` SOURCE VERIFIED | لا يثبت Production | Run 48511255953 شغّل `0001–0020` على Supabase معزولة؛ `0021–0023` لم تُطبّق حياً بعد. |
+| سجل الترحيلات | SOURCE VERIFIED (`0001–0023`) | LIVE VERIFIED (`0001–0020`) | 0001–0020 مسجلة في Production (إثبات Ledger)؛ 0021–0023 UNVERIFIED حياً. |
 | كائنات قاعدة البيانات المختارة | SOURCE VERIFIED | LIVE VERIFIED محدود | كائنات مختارة من 0012–0020 موجودة؛ لا يثبت كل التعريفات والسلوك. |
 | فهرس التحويل | SOURCE VERIFIED | LIVE VERIFIED محدود | فريد وصالح وجاهز؛ لا يثبت مسار الدفع كاملاً. |
 | Vercel وStaging | SOURCE VERIFIED جزئياً | UNVERIFIED | لا دليل مباشر على الربط والنشر أو Staging مستقلة. |
@@ -95,8 +95,8 @@ runtime_status: PARTIAL
 ### 3.2 أدلة CI والتحقق المحلي
 
 - **CI بعد الدمج — Run [48511255953](https://github.com/oumali365/KARYA.V3/actions/runs/48511255953):** نجح `build-and-test` و`database-integration`. طبق سلسلة 0001–0020 على قاعدة نظيفة معزولة وشغل اختبارات PostgreSQL. التصنيف `CI TESTED`.
-- **الفحص المحلي المبلغ عنه بتاريخ 2026-12-10:** 22 ملف Vitest و64 suite و210 اختبارات ناجحة، ونجاح `npm run lint` و`npm run build`. التصنيف `TEST REPORTED` ما لم تتوفر إعادة تشغيل مستقلة.
-- **Production:** استعلام القراءة فقط أكد Ledger للترحيلات 0001–0020؛ والكائنات المختارة من 0012–0020 وفهرس التحويل ضمن نطاق تحقق محدود. لا يثبت CI تطبيقها أو صحة جميع تعريفات الدوال والصلاحيات والمشغلات.
+- **الفحص المحلي المبلغ عنه بتاريخ 2026-12-13:** يشمل المصدر `0001–0023` و`27` ملف Vitest (نجاح `11/11` مستهدفة و`26/27` في التشغيل الشامل مع عارض `jsdom` في `karyaBookingModalReceiptFlow.test.tsx`) ونجاح `npm run lint` و`npm run build`. التصنيف `TEST REPORTED`؛ التفاصيل في [20](./20_ENGINEERING_EVIDENCE_COLLECTION.md).
+- **Production:** استعلام القراءة فقط أكد Ledger للترحيلات 0001–0020؛ والكائنات المختارة من 0012–0020 وفهرس التحويل ضمن نطاق تحقق محدود. الترحيلات 0021–0023 ما تزال `UNVERIFIED` حياً.
 - تشغيل CI السابق #155 (0001–0019 و198 اختبار Vitest) تاريخي ولا يحل محل Run 48511255953.
 
 ## 4. Cron والنشر والتراجع
@@ -128,7 +128,7 @@ runtime_status: PARTIAL
 
 - لا توجد سكربتات نسخ احتياطي أو DR Runbook موثق ومختبر في المستودع.
 - تفعيل النسخ لدى Supabase وسياسة الاحتفاظ وPITR والاستعادة غير متحقق منها حياً.
-- نسخ Storage لحاويتي `payment-receipts` و`car-photos` غير مثبتة.
+- نسخ Storage لحاويات `payment-receipts` و`car-photos` و`agency-logos` غير مثبتة.
 - لم تعتمد قيم RTO أو RPO ولم يقدم دليل اختبار استعادة.
 
 ### 5.2 إطار الاستعادة المستهدف (PLANNED)
@@ -207,7 +207,8 @@ runtime_status: PARTIAL
 
 | الإصدار | التاريخ | ملخص التحديث |
 |---|---|---|
+| 1.10 | 2026-12-13 | مزامنة لقطة المصدر والأدلة المحلية (0001–0023 و27 ملف Vitest) وإدراج `agency-logos` ضمن نطاق نسخ Storage الاحتياطي مع إبقاء Production عند 0001–0020. |
 | 1.9 | 2026-12-10 | تحديث دليل CI إلى Run 48511255953 الذي شمل 0001–0020 واختبارات PostgreSQL؛ رفع تحقق سجل Production إلى 20/20 مع توضيح نطاقه؛ تحديث الكائنات المختارة وفهرس التحويل؛ وفصلها عن فجوات Vercel وCron والنسخ الاحتياطي والمراقبة. |
 | 1.8 | 2026-12-10 | توحيد لقطة الفحص المحلي وCI التاريخي مع فصل النتائج عن Production. |
 
-**حالة المرجع:** `approved_with_reconciliation_notes` — `v1.9`. حالة التشغيل الحي الإجمالية PARTIAL؛ لا يثبت هذا المرجع نشر Vercel أو تفعيل Cron أو استعادة مجربة.
+**حالة المرجع:** `approved_with_reconciliation_notes` — `v1.10`. حالة التشغيل الحي الإجمالية PARTIAL؛ لا يثبت هذا المرجع نشر Vercel أو تفعيل Cron أو استعادة مجربة.

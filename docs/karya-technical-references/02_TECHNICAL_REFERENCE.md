@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "02"
 document_status: approved
-version: 1.9
-last_verified: 2026-12-10
+version: 1.10
+last_verified: 2026-12-13
 source_of_truth: actual_code
 ---
 
@@ -101,7 +101,7 @@ flowchart TB
 ### مثبت في المستودع وCI
 
 - **سجل CI تاريخي (Run #123 — `CI TESTED` لنسخة أقدم):** على commit `8b47cb41b91eacced13f83347cdedd408e5422e2` ([GitHub Actions — Run 123](https://github.com/oumali365/KARYA.V3/actions/runs/48378328827))، نجحت فحوص TypeScript/Lint والبناء، و198 اختبار Vitest عبر 20 ملفاً، واختبارات PostgreSQL `01–11`. وتلا ذلك تشغيل **Run #155** الموثق في [08](./08_BUILD_PHASES_AND_READINESS.md) و[15](./15_DEVOPS_AND_INCIDENT_RESPONSE.md) على `0001–0019` مع 12 ملف PostgreSQL.
-- **حالة المصدر والفحص المحلي بتاريخ `2026-12-10` (`SOURCE VERIFIED`):** يتضمن المستودع حالياً **20 ترحيلاً (`0001–0020`)** و**22 ملف اختبار Vitest (210 اختبارات ناجحة محلياً)** مع نجاح `tsc --noEmit` و`vite build`؛ ولم يُعد تشغيل `supabase/test/` (`12` ملفاً) محلياً لغياب `psql`/`supabase` في البيئة الحالية.
+- **حالة المصدر والفحص المحلي بتاريخ `2026-12-13` (`SOURCE VERIFIED` / `TEST REPORTED`):** تتوفر سلسلة الترحيلات وملفات الاختبارات المحدّثة في المستودع (`0001–0023`، `27` ملف Vitest، وفحوص TypeScript والبناء)؛ تفاصيل الجرد العددي الدقيق ولقطات الاختبارات ونتائجها محالة إلى المراجع المالكة [03](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) و[05](./05_DATABASE_AND_MIGRATIONS.md) و[20](./20_ENGINEERING_EVIDENCE_COLLECTION.md) التزاماً بقاعدة عدم تكرار الأرقام المتغيرة.
 
 ### ما لا يثبته CI
 
@@ -116,4 +116,4 @@ flowchart TB
 
 ---
 
-**حالة المرجع:** `APPROVED` — `v1.9` — آخر مراجعة `2026-12-10`. هذا المرجع يشرح المعمارية وآليات التنفيذ؛ ولا يُستخدم بديلاً عن المراجع المالكة للتفاصيل أو عن أدلة التشغيل الحي.
+**حالة المرجع:** `APPROVED` — `v1.10` — آخر مراجعة `2026-12-13`. هذا المرجع يشرح المعمارية وآليات التنفيذ؛ ولا يُستخدم بديلاً عن المراجع المالكة للتفاصيل أو عن أدلة التشغيل الحي.
