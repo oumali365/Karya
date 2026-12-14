@@ -1,8 +1,0 @@
-{
-  "name": "Karya - Car Rental & Booking Platform",
-  "description": "Moroccan car rental and secure booking platform with agency management and customer vouchers.",
-  "request": "Fix the errors in the app and restore project structure",
-  "capabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}
