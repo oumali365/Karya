@@ -24,6 +24,7 @@ DECLARE
     v_payment_verified_at TIMESTAMPTZ;
     v_history_count INT;
     v_invalid_transition_blocked BOOLEAN := false;
+    v_direct_update_blocked BOOLEAN := false;
 BEGIN
     -- 1. Verify privileges are strictly service_role-only
     ASSERT NOT has_function_privilege('anon', 'public.get_booking_voucher_for_customer_v1(text, text, text)', 'execute'),
@@ -123,6 +124,37 @@ BEGIN
         format('T14.7c Failed: status must remain pending_payment after rejected transition, got %s', v_booking_status);
     ASSERT v_payment_verified_at IS NULL,
         'T14.7d Failed: payment_verified_at must remain NULL after rejected transition';
+
+    -- 4c. Reject direct UPDATE to status even for an allowed state-machine transition (pending_payment -> payment_uploaded)
+    v_direct_update_blocked := false;
+    BEGIN
+        UPDATE public.bookings
+        SET status = 'payment_uploaded'
+        WHERE id = v_booking_id;
+    EXCEPTION WHEN OTHERS THEN
+        ASSERT SQLERRM LIKE '%خارج محرك الحجوزات%',
+            format('Unexpected direct UPDATE error: %s', SQLERRM);
+        v_direct_update_blocked := true;
+    END;
+    ASSERT v_direct_update_blocked,
+        'T14.7n Failed: direct UPDATE of status from pending_payment to payment_uploaded must be blocked by guard_booking_update()';
+
+    SELECT status, payment_verified_at
+    INTO v_booking_status, v_payment_verified_at
+    FROM public.bookings
+    WHERE id = v_booking_id;
+
+    ASSERT v_booking_status = 'pending_payment',
+        format('T14.7o Failed: status must remain pending_payment after blocked direct UPDATE, got %s', v_booking_status);
+    ASSERT v_payment_verified_at IS NULL,
+        'T14.7p Failed: payment_verified_at must remain NULL after blocked direct UPDATE';
+
+    SELECT COUNT(*) INTO v_history_count
+    FROM public.booking_status_history
+    WHERE booking_id = v_booking_id;
+
+    ASSERT v_history_count = 0,
+        format('T14.7q Failed: no booking_status_history rows may exist after blocked transitions, found %s', v_history_count);
 
     -- 5. Valid lifecycle transitions: pending_payment -> payment_uploaded (customer) -> payment_verified (admin)
     v_booking := public.transition_booking_status(
