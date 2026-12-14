@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "02"
 document_status: approved
-version: 1.10
-last_verified: 2026-12-13
+version: 1.11
+last_verified: 2026-12-14
 source_of_truth: actual_code
 ---
 

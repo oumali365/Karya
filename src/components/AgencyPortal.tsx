@@ -40,6 +40,7 @@ import {
   Gauge,
   Fuel,
   FileCheck2,
+  FileText,
 } from 'lucide-react';
 import {
   supabase,
@@ -79,6 +80,7 @@ import {
 import { FaqSection } from './FaqSection';
 import { CarImage } from './CarImage';
 import { AgencyLogoBadge } from './AgencyLogoBadge';
+import { MoroccanContractModal } from './MoroccanContractModal';
 import { useModalAccessibility } from '../lib/useModalAccessibility';
 import {
   HANDOVER_INSPECTION_ITEMS,
@@ -1099,6 +1101,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
 
             <AgencyBookingsManager
               agencyId={agency.id}
+              agency={agency}
               bookings={actionRequiredBookings.slice(0, 8)}
               settings={platformSettings}
               onRefresh={() => fetchAgencyData(true)}
@@ -1124,6 +1127,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
         {view === 'bookings' && (
           <AgencyBookingsManager
             agencyId={agency.id}
+            agency={agency}
             bookings={bookings}
             settings={platformSettings}
             onRefresh={() => fetchAgencyData(true)}
@@ -2755,11 +2759,12 @@ const AgencyFleetManager: React.FC<{
    ============================================================================ */
 const AgencyBookingsManager: React.FC<{
   agencyId: string;
+  agency: AgencyProfile | null;
   bookings: AgencyBookingRecord[];
   settings: PlatformSettings;
   onRefresh: () => void;
   title?: string;
-}> = ({ agencyId, bookings, settings, onRefresh, title = 'الحجوزات والطلبات الواردة' }) => {
+}> = ({ agencyId, agency, bookings, settings, onRefresh, title = 'الحجوزات والطلبات الواردة' }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'prealert' | 'verified' | 'closed'>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [disputeOpenId, setDisputeOpenId] = useState<string | null>(null);
@@ -2781,6 +2786,7 @@ const AgencyBookingsManager: React.FC<{
   const [voucherVerifyErr, setVoucherVerifyErr] = useState<string | null>(null);
   const [voucherVerification, setVoucherVerification] =
     useState<AgencyVoucherVerificationResult | null>(null);
+  const [selectedContractBooking, setSelectedContractBooking] = useState<AgencyBookingRecord | null>(null);
 
   const minLicenseLabel = formatLicenseYearsLabelAr(settings.min_license_years);
 
@@ -3537,6 +3543,14 @@ const AgencyBookingsManager: React.FC<{
                           )}
                           <span>توثيق وتسليم السيارة</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedContractBooking(b)}
+                          className="min-h-[44px] rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 px-4 py-2 text-xs sm:text-sm font-extrabold transition-colors flex items-center gap-1.5 shrink-0 shadow-xs"
+                        >
+                          <FileText className="w-4 h-4 text-amber-700" />
+                          <span>طباعة عقد الكراء الموحد</span>
+                        </button>
                       </div>
 
                       {!b.dispute_flag && (
@@ -3861,6 +3875,13 @@ const AgencyBookingsManager: React.FC<{
           </form>
         </div>
       )}
+
+      {/* Moroccan Rental Contract Print Modal */}
+      <MoroccanContractModal
+        booking={selectedContractBooking}
+        agency={agency}
+        onClose={() => setSelectedContractBooking(null)}
+      />
     </div>
   );
 };

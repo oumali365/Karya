@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "00"
 document_status: approved_with_reconciliation_notes
-version: 2.14
-last_verified: 2026-12-13
+version: 2.15
+last_verified: 2026-12-14
 source_of_truth: actual_code_and_reference_documents
 runtime_status: PARTIALLY_VERIFIED
 ---
@@ -97,10 +97,10 @@ runtime_status: PARTIALLY_VERIFIED
 | المرجع | الوثيقة | الإصدار |
 |---|---|---:|
 | **02** | [المرجع التقني والهندسي](./02_TECHNICAL_REFERENCE.md) | **1.10** |
-| **03** | [معمارية النظام وخارطة الطريق](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) | **2.4** |
+| **03** | [معمارية النظام وخارطة الطريق](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) | **2.5** |
 | **04** | [مرجع واجهات API](./04_API_REFERENCE.md) | **2.6** |
 | **05** | [قاعدة البيانات والترحيلات](./05_DATABASE_AND_MIGRATIONS.md) | **2.14** |
-| **09** | [الواجهة ونظام التصميم وتجربة المستخدم](./09_FRONTEND_AND_EXPERIENCE_ARCHITECTURE.md) | **4.3** |
+| **09** | [الواجهة ونظام التصميم وتجربة المستخدم](./09_FRONTEND_AND_EXPERIENCE_ARCHITECTURE.md) | **4.4** |
 
 ### الطبقة الثالثة — الجاهزية والإطلاق والتشغيل
 
@@ -108,7 +108,7 @@ runtime_status: PARTIALLY_VERIFIED
 |---|---|---:|
 | **08** | [مراحل البناء والجاهزية](./08_BUILD_PHASES_AND_READINESS.md) | **2.11** |
 | **10** | [SEO وربط النطاق وإعدادات الإنتاج](./10_PHASE2_SEO_OPERATIONS_AND_CLOSURE.md) | **1.6** |
-| **12** | [دليل تشغيل الإدارة والوكالات](./12_ADMIN_AND_AGENCY_PLAYBOOK.md) | **2.8** |
+| **12** | [دليل تشغيل الإدارة والوكالات](./12_ADMIN_AND_AGENCY_PLAYBOOK.md) | **2.9** |
 | **14** | [التكاملات الخارجية](./14_THIRD_PARTY_INTEGRATIONS.md) | **2.0** |
 | **15** | [العمليات التشغيلية والاستجابة للحوادث](./15_DEVOPS_AND_INCIDENT_RESPONSE.md) | **1.11** |
 | **16** | [التحليلات ومؤشرات الأداء](./16_ANALYTICS_AND_KPIS.md) | **1.6** |

@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "09"
 document_status: approved_with_reconciliation_notes
-version: 4.3
-last_verified: 2026-12-13
+version: 4.4
+last_verified: 2026-12-14
 source_of_truth: actual_code
 runtime_status: PARTIAL
 ---
@@ -53,14 +53,14 @@ runtime_status: PARTIAL
 
 ## 2. سجل مكونات React
 
-يحتوي src/components على **22 ملف مكوّن** في الجرد الحالي. هذا عدد الملفات لا عدد الشاشات أو العناصر الداخلية.
+يحتوي src/components على **23 ملف مكوّن** في الجرد الحالي. هذا عدد الملفات لا عدد الشاشات أو العناصر الداخلية.
 
 | المجموعة | الملفات |
 |---|---|
 | البوابات | CustomerPortal، MyBookingsView، AgencyPortal، AdminConsole، AdminPinModal |
 | الإدارة والبنوك | AdminPlatformBanksManager، BankLogo |
 | البحث والعروض | AgencyGroupList، AgencyLogoBadge، CarOfferCard، CarImage، CitySelector |
-| الحجز والأداء والتوثيق | BookingModal، BankTransferCheckout، BookingVoucherModal |
+| الحجز والأداء والتوثيق | BookingModal، BankTransferCheckout، BookingVoucherModal، MoroccanContractModal |
 | المحتوى والدعم | FaqSection، FloatingWhatsAppButton، Footer، HowItWorksSection، PartnerAgenciesSection، TrustSafetySection |
 | عنصر غير نشط | StagesStatusBoard |
 
