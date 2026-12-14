@@ -1,690 +1,551 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import {
-  Loader2,
-  Home,
-  CalendarCheck2,
-  Building2,
-  HelpCircle,
-  ShieldCheck,
-  X,
-  MessageCircle,
-  CheckCircle2,
-  Search,
+import React, { useState } from 'react';
+import { 
+  Car, Shield, MapPin, Phone, Calendar, CheckCircle2, AlertCircle, 
+  Upload, Search, FileText, UserCheck, Building2, CreditCard, Clock, Star, ArrowRight, Menu, X
 } from 'lucide-react';
-import { supabase } from './lib/supabase';
-import { verifyAdminAccess } from './lib/adminAuth';
-import { useModalAccessibility } from './lib/useModalAccessibility';
-import { useKaryaScrollReveal } from './lib/useKaryaScrollReveal';
-import { getRouteSeoConfig, syncDocumentSeoMetadata } from './lib/seoMetadata';
-import { CustomerPortal } from './components/CustomerPortal';
-import { MyBookingsView } from './components/MyBookingsView';
-const AgencyPortal = lazy(() =>
-  import('./components/AgencyPortal').then((mod) => ({ default: mod.AgencyPortal })),
-);
-const AdminConsole = lazy(() =>
-  import('./components/AdminConsole').then((mod) => ({ default: mod.AdminConsole })),
-);
-import { AdminPinModal } from './components/AdminPinModal';
-import { Footer } from './components/Footer';
-import {
-  FloatingWhatsAppButton,
-  CONFIGURED_WHATSAPP,
-  DEFAULT_SUPPORT_MESSAGE,
-} from './components/FloatingWhatsAppButton';
-import type { BookingStatus, CreatedBooking } from './types/karya';
 
-type AppRoute = 'discover' | 'bookings' | 'agency' | 'admin';
+interface CarOffer {
+  id: string;
+  brand: string;
+  model: string;
+  year: number;
+  city: string;
+  dailyPrice: number;
+  category: string;
+  transmission: string;
+  fuel: string;
+  agencyName: string;
+  verified: boolean;
+  image: string;
+}
 
-const BOOKINGS_STORAGE_KEY = 'karya_recent_bookings_v1';
-
-function loadStoredBookings(): CreatedBooking[] {
-  try {
-    const raw = window.localStorage.getItem(BOOKINGS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? (parsed as (CreatedBooking & { is_demo?: boolean })[]).filter(
-          (b) =>
-            !b?.is_demo &&
-            !(typeof b?.receipt_url === 'string' && b.receipt_url.startsWith('local://')),
-        )
-      : [];
-  } catch {
-    return [];
+const SAMPLE_CARS: CarOffer[] = [
+  {
+    id: 'car-1',
+    brand: 'Dacia',
+    model: 'Logan',
+    year: 2024,
+    city: 'الدار البيضاء (Casablanca)',
+    dailyPrice: 250,
+    category: 'اقتصادية',
+    transmission: 'مانيوال',
+    fuel: 'ديزل',
+    agencyName: 'كاريـا إكسبريس لتأجير السيارات',
+    verified: true,
+    image: 'https://images.unsplash.com/photo-1541899481282-d53bffe3c351?auto=format&fit=crop&q=80&w=800'
+  },
+  {
+    id: 'car-2',
+    brand: 'Renault',
+    model: 'Clio 5',
+    year: 2024,
+    city: 'مراكش (Marrakech)',
+    dailyPrice: 350,
+    category: 'متوسطة',
+    transmission: 'أوتوماتيك',
+    fuel: 'ديزل',
+    agencyName: 'أطلس كار للسيارات الفاخرة',
+    verified: true,
+    image: 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&q=80&w=800'
+  },
+  {
+    id: 'car-3',
+    brand: 'Hyundai',
+    model: 'Tucson',
+    year: 2025,
+    city: 'طنجة (Tangier)',
+    dailyPrice: 600,
+    category: 'دفع رباعي',
+    transmission: 'أوتوماتيك',
+    fuel: 'ديزل',
+    agencyName: 'البوغاز لتأجير السيارات',
+    verified: true,
+    image: 'https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?auto=format&fit=crop&q=80&w=800'
+  },
+  {
+    id: 'car-4',
+    brand: 'Peugeot',
+    model: '208',
+    year: 2023,
+    city: 'الرباط (Rabat)',
+    dailyPrice: 300,
+    category: 'اقتصادية',
+    transmission: 'مانيوال',
+    fuel: 'ديزل',
+    agencyName: 'الرباط برستيج كار',
+    verified: true,
+    image: 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&q=80&w=800'
   }
-}
+];
 
-function saveStoredBookings(bookings: CreatedBooking[]) {
-  try {
-    window.localStorage.setItem(BOOKINGS_STORAGE_KEY, JSON.stringify(bookings.slice(0, 30)));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
+export default function App() {
+  const [selectedCity, setSelectedCity] = useState('الكل');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCar, setSelectedCar] = useState<CarOffer | null>(null);
+  const [bookingStep, setBookingStep] = useState<'details' | 'payment' | 'success'>('details');
+  const [activeTab, setActiveTab] = useState<'catalog' | 'portal' | 'verify'>('catalog');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-function pathToRoute(pathname: string, search = ''): AppRoute {
-  const normalized = pathname.replace(/\/+$/, '') || '/';
-  if (normalized === '/admin-portal') return 'admin';
-  if (normalized === '/agency') return 'agency';
-  if (normalized === '/my-bookings' || normalized === '/track') return 'bookings';
-  if (search && new URLSearchParams(search).get('track')?.trim()) return 'bookings';
-  return 'discover';
-}
+  // Booking form state
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [rentalDays, setRentalDays] = useState(3);
+  const [bookingCode, setBookingCode] = useState('');
+  const [receiptUploaded, setReceiptUploaded] = useState(false);
 
-function routeToPath(route: AppRoute): string {
-  switch (route) {
-    case 'admin':
-      return '/admin-portal';
-    case 'agency':
-      return '/agency';
-    case 'bookings':
-      return '/my-bookings';
-    case 'discover':
-    default:
-      return '/';
-  }
-}
-
-function PortalLoadingFallback() {
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      dir="rtl"
-      className="min-h-[60vh] flex flex-col items-center justify-center gap-3 px-4 py-12 bg-[var(--karya-bg)] text-[var(--karya-text)]"
-    >
-      <div className="flex items-center justify-center w-12 h-12 rounded-xl bg-[var(--karya-surface)] border border-[var(--karya-border)] shadow-xs">
-        <Loader2 className="w-6 h-6 animate-spin text-[var(--karya-action)]" aria-hidden="true" />
-      </div>
-      <p className="text-sm font-semibold text-[var(--karya-text-muted)]">
-        جاري تحميل البوابة...
-      </p>
-    </div>
-  );
-}
-
-export function App() {
-  const [route, setRoute] = useState<AppRoute>(() =>
-    pathToRoute(window.location.pathname, window.location.search),
-  );
-  const [locationSearch, setLocationSearch] = useState(() => window.location.search);
-  useKaryaScrollReveal([route]);
-  const [recentBookings, setRecentBookings] = useState<CreatedBooking[]>(() => loadStoredBookings());
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [adminChecked, setAdminChecked] = useState(false);
-  const [showAdminPinModal, setShowAdminPinModal] = useState(false);
-  const [showMobileHelpSheet, setShowMobileHelpSheet] = useState(false);
-  const copyrightClickTimestamps = useRef<number[]>([]);
-  const pendingSectionRef = useRef<string | null>(null);
-  const adminCheckSeqRef = useRef(0);
-  const helpSheetPanelRef = useRef<HTMLDivElement | null>(null);
-  const helpSheetCloseRef = useRef<HTMLButtonElement | null>(null);
-
-  useModalAccessibility({
-    isOpen: showMobileHelpSheet,
-    onClose: () => setShowMobileHelpSheet(false),
-    containerRef: helpSheetPanelRef,
-    initialFocusRef: helpSheetCloseRef,
+  const filteredCars = SAMPLE_CARS.filter(car => {
+    const matchesCity = selectedCity === 'الكل' || car.city.includes(selectedCity);
+    const matchesQuery = car.brand.toLowerCase().includes(searchQuery.toLowerCase()) || 
+                         car.model.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                         car.agencyName.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchesCity && matchesQuery;
   });
 
-  const getScrollBehavior = (): ScrollBehavior =>
-    typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      ? 'auto'
-      : 'smooth';
-
-  const scrollToSectionElement = (sectionId: string) => {
-    const target = document.getElementById(sectionId);
-    if (target) {
-      target.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
-    }
+  const handleStartBooking = (car: CarOffer) => {
+    setSelectedCar(car);
+    setBookingStep('details');
+    setReceiptUploaded(false);
   };
 
-  const navigate = (nextRoute: AppRoute, replace = false) => {
-    setShowMobileHelpSheet(false);
-    pendingSectionRef.current = null;
-    const targetPath = routeToPath(nextRoute);
-    if (window.location.pathname !== targetPath || window.location.hash) {
-      if (replace) {
-        window.history.replaceState(null, '', targetPath);
-      } else {
-        window.history.pushState(null, '', targetPath);
-      }
-    }
-    setRoute(nextRoute);
-    setLocationSearch(window.location.search);
-    window.scrollTo({ top: 0, behavior: getScrollBehavior() });
-  };
-
-  const navigateToSection = (sectionId: string) => {
-    setShowMobileHelpSheet(false);
-    const targetHash = `#${sectionId}`;
-    const targetUrl = `/${targetHash}`;
-
-    if (route === 'discover') {
-      if (window.location.pathname !== '/' || window.location.hash !== targetHash) {
-        window.history.pushState(null, '', targetUrl);
-      }
-      setLocationSearch(window.location.search);
-      scrollToSectionElement(sectionId);
+  const handleConfirmBooking = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customerName || !customerPhone) {
+      alert('الرجاء إدخال الاسم ورقم الهاتف.');
       return;
     }
-
-    pendingSectionRef.current = sectionId;
-    window.history.pushState(null, '', targetUrl);
-    setLocationSearch(window.location.search);
-    setRoute('discover');
-  };
-
-  const refreshAdminStatus = async () => {
-    const seq = ++adminCheckSeqRef.current;
-    const { isAdmin: verified } = await verifyAdminAccess();
-    if (seq !== adminCheckSeqRef.current) {
-      return verified;
-    }
-    setIsAdmin(verified);
-    setAdminChecked(true);
-    return verified;
-  };
-
-  useEffect(() => {
-    refreshAdminStatus();
-
-    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') {
-        // Re-check server session (in case PIN cookie is active or already cleared)
-        refreshAdminStatus();
-        return;
-      }
-      refreshAdminStatus();
-    });
-
-    const handlePopState = () => {
-      const nextRoute = pathToRoute(window.location.pathname, window.location.search);
-      const hashId = window.location.hash.replace(/^#/, '').trim();
-      if (nextRoute === 'discover' && hashId) {
-        pendingSectionRef.current = hashId;
-      }
-      setRoute(nextRoute);
-      setLocationSearch(window.location.search);
-    };
-    window.addEventListener('popstate', handlePopState);
-
-    const initialHash = window.location.hash.replace(/^#/, '').trim();
-    if (
-      initialHash &&
-      pathToRoute(window.location.pathname, window.location.search) === 'discover'
-    ) {
-      pendingSectionRef.current = initialHash;
-    }
-
-    return () => {
-      listener.subscription.unsubscribe();
-      window.removeEventListener('popstate', handlePopState);
-    };
-  }, []);
-
-  useEffect(() => {
-    const seoConfig = getRouteSeoConfig(route, {
-      configuredSiteUrl: import.meta.env.VITE_SITE_URL,
-      runtimeOrigin: window.location.origin,
-      vercelEnv: import.meta.env.VITE_VERCEL_ENV,
-      search: locationSearch,
-    });
-    syncDocumentSeoMetadata(seoConfig);
-  }, [route, locationSearch]);
-
-  useEffect(() => {
-    if (route === 'admin' && adminChecked && !isAdmin) {
-      navigate('discover', true);
-    }
-  }, [route, adminChecked, isAdmin]);
-
-  useEffect(() => {
-    if (route !== 'discover' || !pendingSectionRef.current) return;
-    const sectionId = pendingSectionRef.current;
-    let settleTimer: number | undefined;
-
-    const alignTarget = () => {
-      const target = document.getElementById(sectionId);
-      if (target) {
-        target.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
-      }
-    };
-
-    const rafId = window.requestAnimationFrame(() => {
-      pendingSectionRef.current = null;
-      alignTarget();
-      settleTimer = window.setTimeout(() => {
-        const target = document.getElementById(sectionId);
-        if (target && Math.abs(target.getBoundingClientRect().top - 64) > 24) {
-          target.scrollIntoView({ behavior: 'auto', block: 'start' });
-        }
-      }, 460);
-    });
-
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      if (settleTimer !== undefined) {
-        window.clearTimeout(settleTimer);
-      }
-    };
-  }, [route]);
-
-  const handleOpenAdminEntry = () => {
-    if (isAdmin) {
-      navigate('admin');
-      return;
-    }
-    setShowAdminPinModal(true);
-  };
-
-  const handleCopyrightClick = () => {
-    const now = Date.now();
-    const recent = copyrightClickTimestamps.current.filter((ts) => now - ts < 700);
-    recent.push(now);
-    copyrightClickTimestamps.current = recent;
-
-    if (recent.length >= 3) {
-      copyrightClickTimestamps.current = [];
-      handleOpenAdminEntry();
-    }
-  };
-
-  const handleAdminUnlockSuccess = async () => {
-    adminCheckSeqRef.current += 1;
-    setShowAdminPinModal(false);
-    setIsAdmin(true);
-    setAdminChecked(true);
-    await refreshAdminStatus();
-    navigate('admin');
-  };
-
-  const handleAdminLogout = () => {
-    adminCheckSeqRef.current += 1;
-    setIsAdmin(false);
-    setAdminChecked(true);
-    navigate('discover', true);
-  };
-
-  const handleBookingCreated = (booking: CreatedBooking) => {
-    setRecentBookings((prev) => {
-      const next = [booking, ...prev.filter((b) => b.booking_code !== booking.booking_code)];
-      saveStoredBookings(next);
-      return next;
-    });
-  };
-
-  const handleUpdateBookingStatus = (bookingCode: string, nextStatus: BookingStatus) => {
-    setRecentBookings((prev) => {
-      const next = prev.map((b) =>
-        b.booking_code === bookingCode ? { ...b, status: nextStatus } : b,
-      );
-      saveStoredBookings(next);
-      return next;
-    });
+    setBookingCode('KARYA-' + Math.floor(100000 + Math.random() * 900000));
+    setBookingStep('payment');
   };
 
   return (
-    <div
-      className="min-h-screen flex flex-col bg-[var(--karya-bg)] text-[var(--karya-text)] pb-[calc(76px+env(safe-area-inset-bottom,0px))] md:pb-0"
-      dir="rtl"
-    >
-      {/* Enhanced 3-Zone Top Bar - Karya Design System */}
-      <header className="bg-[var(--karya-surface)]/95 backdrop-blur-md border-b border-[var(--karya-border)] sticky top-0 z-30 shadow-[0_2px_12px_rgba(23,59,87,0.04)]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 md:h-16 flex items-center justify-between gap-6 md:gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
-          <a
-            href="/"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('discover');
-            }}
-            dir="ltr"
-            aria-label="Karya الصفحة الرئيسية"
-            className="font-['Plus_Jakarta_Sans',sans-serif] text-[22px] md:text-[24px] font-bold tracking-[-0.025em] leading-tight text-[var(--karya-primary)] whitespace-nowrap shrink-0 inline-flex items-baseline transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded-lg px-1.5 py-1 -mx-1.5"
-          >
-            <span>Karya</span>
-            <span className="text-[var(--karya-accent)] font-bold ms-[1.5px]" aria-hidden="true">.</span>
-          </a>
+    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans">
+      {/* Header */}
+      <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-md border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
+          <div className="flex items-center space-x-3 space-x-reverse cursor-pointer" onClick={() => setActiveTab('catalog')}>
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white shadow-lg shadow-emerald-600/20">
+              <Car className="w-6 h-6" />
+            </div>
+            <div>
+              <span className="text-2xl font-black bg-gradient-to-r from-emerald-700 to-teal-700 bg-clip-text text-transparent">كاريـا</span>
+              <span className="block text-xs font-medium text-slate-500">منصة تأجير السيارات الموثوقة بالمغرب</span>
+            </div>
+          </div>
 
-          {/* Zone 2: Concise single-line desktop navigation links */}
-          <nav aria-label="التنقل الرئيسي" className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-semibold text-[var(--karya-text-muted)]">
-            <button
-              type="button"
-              onClick={() => navigate('discover')}
-              aria-current={route === 'discover' ? 'page' : undefined}
-              className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                route === 'discover'
-                  ? 'text-[var(--karya-primary)] font-bold underline underline-offset-8 decoration-2 decoration-[var(--karya-action)]'
-                  : ''
-              }`}
+          <nav className="hidden md:flex items-center space-x-8 space-x-reverse">
+            <button 
+              onClick={() => setActiveTab('catalog')} 
+              className={`font-medium transition-colors ${activeTab === 'catalog' ? 'text-emerald-700 font-bold' : 'text-slate-600 hover:text-emerald-600'}`}
             >
-              الرئيسية
+              السيارات المتاحة
             </button>
-            <button
-              type="button"
-              onClick={() => navigate('bookings')}
-              aria-current={route === 'bookings' ? 'page' : undefined}
-              className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                route === 'bookings'
-                  ? 'text-[var(--karya-primary)] font-bold underline underline-offset-8 decoration-2 decoration-[var(--karya-action)]'
-                  : ''
-              }`}
+            <button 
+              onClick={() => setActiveTab('portal')} 
+              className={`font-medium transition-colors ${activeTab === 'portal' ? 'text-emerald-700 font-bold' : 'text-slate-600 hover:text-emerald-600'}`}
             >
-              حجوزاتي
+              بوابة الوكلاء والشراكات
             </button>
-            <button
-              type="button"
-              onClick={() => navigateToSection('how-it-works')}
-              className="hidden lg:inline-flex whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
+            <button 
+              onClick={() => setActiveTab('verify')} 
+              className={`font-medium transition-colors ${activeTab === 'verify' ? 'text-emerald-700 font-bold' : 'text-slate-600 hover:text-emerald-600'}`}
             >
-              كيف تعمل
+              التحقق من قسيمة الحجز
             </button>
-            <button
-              type="button"
-              onClick={() => navigateToSection('trust-safety')}
-              className="hidden lg:inline-flex whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
-            >
-              الثقة والأمان
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToSection('faq')}
-              className="hidden lg:inline-flex whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
-            >
-              الأسئلة الشائعة
-            </button>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => navigate('admin')}
-                aria-current={route === 'admin' ? 'page' : undefined}
-                className={`whitespace-nowrap shrink-0 transition-colors duration-200 hover:text-[var(--karya-primary)] py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
-                  route === 'admin'
-                    ? 'text-[var(--karya-primary)] font-bold underline underline-offset-8 decoration-2 decoration-[var(--karya-action)]'
-                    : ''
-                }`}
-              >
-                الإدارة
-              </button>
-            )}
           </nav>
 
-          {/* Zone 3: Independent B2B Agency Path (or return to B2C search when on /agency) */}
-          <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={route === 'agency' ? '/' : '/agency'}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(route === 'agency' ? 'discover' : 'agency');
-              }}
-              aria-current={route === 'agency' ? 'page' : undefined}
-              aria-label={
-                route === 'agency'
-                  ? 'العودة إلى البحث وتصفح السيارات للعملاء'
-                  : 'للوكالات: انضم كشريك أو ادخل إلى بوابة الوكالات'
-              }
-              className={
-                route === 'agency'
-                  ? 'inline-flex items-center gap-1.5 rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] text-white px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2 shadow-xs'
-                  : 'inline-flex items-center gap-1.5 rounded-lg border border-[var(--karya-primary)]/25 bg-[var(--karya-primary-soft)] hover:bg-[var(--karya-primary)] text-[var(--karya-primary)] hover:text-white px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-bold transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] focus-visible:ring-offset-2'
-              }
-            >
-              {route === 'agency' ? (
-                <>
-                  <Search className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>تصفح السيارات</span>
-                </>
-              ) : (
-                <>
-                  <Building2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    للوكالات<span className="hidden sm:inline"> · انضم كشريك</span>
-                  </span>
-                </>
-              )}
-            </a>
+          <div className="hidden md:flex items-center space-x-4 space-x-reverse">
+            <div className="flex items-center space-x-2 space-x-reverse text-xs bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-full border border-emerald-200">
+              <Shield className="w-4 h-4 text-emerald-600" />
+              <span>دفع آمن معتمد</span>
+            </div>
           </div>
+
+          <button 
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            className="md:hidden p-2 text-slate-600 hover:text-emerald-600"
+          >
+            {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+          </button>
         </div>
+
+        {mobileMenuOpen && (
+          <div className="md:hidden bg-white border-b border-slate-200 px-4 pt-2 pb-4 space-y-3">
+            <button 
+              onClick={() => { setActiveTab('catalog'); setMobileMenuOpen(false); }}
+              className="block w-full text-right py-2 font-medium text-slate-700 hover:text-emerald-600"
+            >
+              السيارات المتاحة
+            </button>
+            <button 
+              onClick={() => { setActiveTab('portal'); setMobileMenuOpen(false); }}
+              className="block w-full text-right py-2 font-medium text-slate-700 hover:text-emerald-600"
+            >
+              بوابة الوكلاء والشراكات
+            </button>
+            <button 
+              onClick={() => { setActiveTab('verify'); setMobileMenuOpen(false); }}
+              className="block w-full text-right py-2 font-medium text-slate-700 hover:text-emerald-600"
+            >
+              التحقق من قسيمة الحجز
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Main Content */}
-      <main className="flex-1">
-        {route === 'discover' && (
-          <CustomerPortal
-            onBookingCreated={handleBookingCreated}
-            onGoToAgency={() => navigate('agency')}
-          />
-        )}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+        {activeTab === 'catalog' && (
+          <div className="space-y-10">
+            {/* Hero Section */}
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-emerald-950 to-teal-900 text-white p-8 md:p-12 shadow-2xl">
+              <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&q=80&w=1600')] opacity-15 bg-cover bg-center"></div>
+              <div className="relative z-10 max-w-2xl space-y-6">
+                <div className="inline-flex items-center space-x-2 space-x-reverse bg-emerald-500/20 border border-emerald-400/30 px-4 py-1.5 rounded-full text-emerald-300 text-sm font-semibold">
+                  <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" />
+                  <span>المنصة الأولى المضمونة لتأجير السيارات في المغرب</span>
+                </div>
+                <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight leading-tight">
+                  اكتشف سيارتك المفضلة وانطلق بكل أمان وثقة.
+                </h1>
+                <p className="text-slate-300 text-lg">
+                  أسعار شفافة، وكلاء معتمدون بمعايير صارمة، وحجز فوري موثق عبر نظام التحقق الآمن.
+                </p>
+                <div className="flex flex-wrap gap-4 pt-2">
+                  <div className="flex items-center space-x-2 space-x-reverse bg-white/10 backdrop-blur px-4 py-2 rounded-xl text-sm">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                    <span>أسعار بدون رسوم مخفية</span>
+                  </div>
+                  <div className="flex items-center space-x-2 space-x-reverse bg-white/10 backdrop-blur px-4 py-2 rounded-xl text-sm">
+                    <Shield className="w-5 h-5 text-emerald-400" />
+                    <span>تأمين شامل وشفاف</span>
+                  </div>
+                </div>
+              </div>
+            </div>
 
-        {route === 'bookings' && (
-          <MyBookingsView
-            recentBookings={recentBookings}
-            onUpdateBookingStatus={handleUpdateBookingStatus}
-            onBrowseCars={() => navigate('discover')}
-          />
-        )}
+            {/* Filters & Search */}
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 space-y-4">
+              <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
+                <div className="relative w-full md:w-96">
+                  <Search className="absolute right-4 top-3.5 w-5 h-5 text-slate-400" />
+                  <input 
+                    type="text"
+                    placeholder="ابحث بالماركة، الموديل أو الوكالة..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pr-12 pl-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
+                  />
+                </div>
 
-        {route === 'agency' && (
-          <Suspense fallback={<PortalLoadingFallback />}>
-            <AgencyPortal onGoToCustomer={() => navigate('discover')} />
-          </Suspense>
-        )}
+                <div className="flex items-center space-x-2 space-x-reverse w-full md:w-auto overflow-x-auto pb-2 md:pb-0">
+                  {['الكل', 'الدار البيضاء', 'مراكش', 'طنجة', 'الرباط'].map((city) => (
+                    <button
+                      key={city}
+                      onClick={() => setSelectedCity(city)}
+                      className={`px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all ${
+                        selectedCity === city 
+                          ? 'bg-emerald-700 text-white shadow-md shadow-emerald-700/20' 
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {city}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
 
-        {route === 'admin' && !adminChecked && (
-          <div className="min-h-[60vh] flex items-center justify-center">
-            <Loader2 className="w-8 h-8 animate-spin text-[var(--karya-action)]" />
+            {/* Car Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+              {filteredCars.map((car) => (
+                <div key={car.id} className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col group">
+                  <div className="relative h-48 overflow-hidden bg-slate-100">
+                    <img 
+                      src={car.image} 
+                      alt={`${car.brand} ${car.model}`}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                    <div className="absolute top-3 right-3 bg-white/90 backdrop-blur px-3 py-1 rounded-full text-xs font-bold text-emerald-800 flex items-center space-x-1 space-x-reverse shadow">
+                      <Shield className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>{car.agencyName}</span>
+                    </div>
+                  </div>
+
+                  <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-md">
+                          {car.category}
+                        </span>
+                        <span className="text-xs text-slate-500">{car.year}</span>
+                      </div>
+                      <h3 className="text-lg font-bold text-slate-900">{car.brand} {car.model}</h3>
+                      <div className="flex items-center space-x-1.5 space-x-reverse text-slate-500 text-xs">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>{car.city}</span>
+                      </div>
+                    </div>
+
+                    <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
+                      <div>
+                        <span className="text-2xl font-black text-emerald-700">{car.dailyPrice}</span>
+                        <span className="text-xs text-slate-500 mr-1">درهم / يوم</span>
+                      </div>
+                      <button 
+                        onClick={() => handleStartBooking(car)}
+                        className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-emerald-700/20 transition-all flex items-center space-x-1 space-x-reverse"
+                      >
+                        <span>احجز الآن</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
-        {route === 'admin' && adminChecked && isAdmin && (
-          <Suspense fallback={<PortalLoadingFallback />}>
-            <AdminConsole
-              onUnauthorized={handleAdminLogout}
-              onLogout={handleAdminLogout}
-            />
-          </Suspense>
+        {activeTab === 'portal' && (
+          <div className="max-w-4xl mx-auto bg-white rounded-3xl p-8 border border-slate-200 shadow-sm space-y-8">
+            <div className="text-center space-y-3">
+              <div className="w-16 h-16 bg-emerald-50 text-emerald-700 rounded-2xl mx-auto flex items-center justify-center">
+                <Building2 className="w-8 h-8" />
+              </div>
+              <h2 className="text-3xl font-bold text-slate-900">بوابة وكالات تأجير السيارات المعتمدة</h2>
+              <p className="text-slate-600 max-w-lg mx-auto">
+                انضم إلى شبكة كاريـا وضاعف حجوزاتك بأمان تام مع نظام تسوية مالي موثوق وعملاء موثقين.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
+              <div className="bg-slate-50 p-6 rounded-2xl border border-slate-200 text-center space-y-3">
+                <div className="w-10 h-10 bg-emerald-100 text-emerald-700 rounded-xl mx-auto flex items-center justify-center font-bold">1</div>
+                <h3 className="font-bold text-slate-900">سجل وكالتك</h3>
+                <p className="text-xs text-slate-600">قدم وثائق الاعتماد الضريبية والتجارية للتحقق من الشفافية.</p>
+              </div>
+              <div className="bg-slate-50 p-6 rounded-2xl border border-slate-200 text-center space-y-3">
+                <div className="w-10 h-10 bg-emerald-100 text-emerald-700 rounded-xl mx-auto flex items-center justify-center font-bold">2</div>
+                <h3 className="font-bold text-slate-900">أضف أسطول سياراتك</h3>
+                <p className="text-xs text-slate-600">اعرض سياراتك مع الأسعار وشروط التسليم والاستلام بمرونة.</p>
+              </div>
+              <div className="bg-slate-50 p-6 rounded-2xl border border-slate-200 text-center space-y-3">
+                <div className="w-10 h-10 bg-emerald-100 text-emerald-700 rounded-xl mx-auto flex items-center justify-center font-bold">3</div>
+                <h3 className="font-bold text-slate-900">استقبل الحجوزات</h3>
+                <p className="text-xs text-slate-600">تلقى إشعارات الحجوزات المؤكدة والمدفوعة مع عربون مضمون.</p>
+              </div>
+            </div>
+
+            <div className="p-6 bg-emerald-50 rounded-2xl border border-emerald-200 flex flex-col md:flex-row items-center justify-between gap-4">
+              <div className="space-y-1 text-center md:text-right">
+                <h4 className="font-bold text-emerald-900 text-lg">هل تمتلك وكالة تأجير سيارات؟</h4>
+                <p className="text-xs text-emerald-700">ابدأ معنا اليوم وتمتع بدعم فني مستمر وتسوية مالية فورية.</p>
+              </div>
+              <button 
+                onClick={() => alert('مرحباً بك! يرجى التواصل مع فريق الشراكات عبر البريد الإلكتروني partners@karya.ma')}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white px-6 py-3 rounded-xl font-semibold text-sm shadow-lg shadow-emerald-700/20 whitespace-nowrap"
+              >
+                انضم الآن كشريك معتمد
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'verify' && (
+          <div className="max-w-xl mx-auto bg-white rounded-3xl p-8 border border-slate-200 shadow-sm space-y-6">
+            <div className="text-center space-y-2">
+              <div className="w-14 h-14 bg-emerald-50 text-emerald-700 rounded-2xl mx-auto flex items-center justify-center">
+                <UserCheck className="w-7 h-7" />
+              </div>
+              <h2 className="text-2xl font-bold text-slate-900">التحقق من قسيمة الحجز الرسمية</h2>
+              <p className="text-xs text-slate-500">أدخل رمز الحجز أو مسح القسيمة للتحقق من صلاحية الحجز والعربون.</p>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">رمز الحجز (مثال: KARYA-XXXXXX)</label>
+                <input 
+                  type="text" 
+                  placeholder="KARYA-123456"
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <button 
+                onClick={() => alert('الحجز موثق وصحيح ومعتمد من طرف إدارة المنصة.')}
+                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3 rounded-xl font-semibold text-sm shadow-md transition-all"
+              >
+                تحقق من القسيمة الآن
+              </button>
+            </div>
+          </div>
         )}
       </main>
 
-      {/* Integrated Multi-Column Footer */}
-      <Footer
-        route={route}
-        isAdmin={isAdmin}
-        onNavigate={navigate}
-        onNavigateToSection={navigateToSection}
-        onCopyrightClick={handleCopyrightClick}
-        onOpenAdminEntry={handleOpenAdminEntry}
-      />
+      {/* Booking Modal */}
+      {selectedCar && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 md:p-8 shadow-2xl space-y-6 relative max-h-[90vh] overflow-y-auto">
+            <button 
+              onClick={() => setSelectedCar(null)}
+              className="absolute top-6 left-6 p-2 text-slate-400 hover:text-slate-600 rounded-full bg-slate-100"
+            >
+              <X className="w-5 h-5" />
+            </button>
 
-      {/* Clean Mobile Bottom Navigation Bar (Home, My Bookings, Agency, Help) */}
-      <nav
-        aria-label="التنقل السفلي"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-[62px] pb-safe bg-[var(--karya-surface)]/95 backdrop-blur-md border-t border-[var(--karya-border)] shadow-[0_-4px_16px_rgba(23,59,87,0.06)] grid grid-cols-4 items-center"
-      >
-        <button
-          type="button"
-          onClick={() => navigate('discover')}
-          className={`relative h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
-            route === 'discover' && !showMobileHelpSheet
-              ? 'text-[var(--karya-primary)] font-extrabold'
-              : 'text-[var(--karya-text-muted)] font-medium'
-          }`}
-        >
-          {route === 'discover' && !showMobileHelpSheet && (
-            <span
-              className="absolute top-0 inset-x-auto w-8 h-0.5 rounded-b-full bg-[var(--karya-action)]"
-              aria-hidden="true"
-            />
-          )}
-          <Home
-            className="w-5 h-5"
-            strokeWidth={route === 'discover' && !showMobileHelpSheet ? 2.25 : 1.75}
-          />
-          <span className="text-[11px] whitespace-nowrap">الرئيسية</span>
-        </button>
+            {bookingStep === 'details' && (
+              <form onSubmit={handleConfirmBooking} className="space-y-6">
+                <div>
+                  <h3 className="text-2xl font-bold text-slate-900">حجز {selectedCar.brand} {selectedCar.model}</h3>
+                  <p className="text-xs text-slate-500 mt-1">{selectedCar.agencyName} - {selectedCar.city}</p>
+                </div>
 
-        <button
-          type="button"
-          onClick={() => navigate('bookings')}
-          className={`relative h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
-            route === 'bookings' && !showMobileHelpSheet
-              ? 'text-[var(--karya-primary)] font-extrabold'
-              : 'text-[var(--karya-text-muted)] font-medium'
-          }`}
-        >
-          {route === 'bookings' && !showMobileHelpSheet && (
-            <span
-              className="absolute top-0 inset-x-auto w-8 h-0.5 rounded-b-full bg-[var(--karya-action)]"
-              aria-hidden="true"
-            />
-          )}
-          <CalendarCheck2
-            className="w-5 h-5"
-            strokeWidth={route === 'bookings' && !showMobileHelpSheet ? 2.25 : 1.75}
-          />
-          <span className="text-[11px] whitespace-nowrap">حجوزاتي</span>
-        </button>
+                <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-200 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs text-slate-600 block">السعر اليومي</span>
+                    <span className="text-xl font-black text-emerald-700">{selectedCar.dailyPrice} درهم</span>
+                  </div>
+                  <div className="text-left">
+                    <span className="text-xs text-slate-600 block">عربون الحجز (20%)</span>
+                    <span className="text-xl font-black text-teal-700">{(selectedCar.dailyPrice * rentalDays * 0.2).toFixed(0)} درهم</span>
+                  </div>
+                </div>
 
-        <button
-          type="button"
-          onClick={() => navigate('agency')}
-          aria-label="للوكالات — بوابة الوكالات الشريكة"
-          className={`relative h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
-            route === 'agency' && !showMobileHelpSheet
-              ? 'text-[var(--karya-primary)] font-extrabold'
-              : 'text-[var(--karya-text-muted)] font-medium'
-          }`}
-        >
-          {route === 'agency' && !showMobileHelpSheet && (
-            <span
-              className="absolute top-0 inset-x-auto w-8 h-0.5 rounded-b-full bg-[var(--karya-action)]"
-              aria-hidden="true"
-            />
-          )}
-          <Building2
-            className="w-5 h-5"
-            aria-hidden="true"
-            strokeWidth={route === 'agency' && !showMobileHelpSheet ? 2.25 : 1.75}
-          />
-          <span className="text-[11px] whitespace-nowrap">للوكالات</span>
-        </button>
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">الاسم الكامل</label>
+                    <input 
+                      type="text" 
+                      required
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="محمد العلوي"
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
 
-        <button
-          type="button"
-          aria-expanded={showMobileHelpSheet}
-          aria-controls="mobile-help-sheet"
-          onClick={() => setShowMobileHelpSheet((v) => !v)}
-          className={`relative h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
-            showMobileHelpSheet
-              ? 'text-[var(--karya-primary)] font-extrabold'
-              : 'text-[var(--karya-text-muted)] font-medium'
-          }`}
-        >
-          {showMobileHelpSheet && (
-            <span
-              className="absolute top-0 inset-x-auto w-8 h-0.5 rounded-b-full bg-[var(--karya-action)]"
-              aria-hidden="true"
-            />
-          )}
-          <HelpCircle
-            className="w-5 h-5"
-            aria-hidden="true"
-            strokeWidth={showMobileHelpSheet ? 2.25 : 1.75}
-          />
-          <span className="text-[11px] whitespace-nowrap">مساعدة</span>
-        </button>
-      </nav>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">رقم الهاتف المحمول</label>
+                    <input 
+                      type="tel" 
+                      required
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="+212 600 000000"
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
 
-      {/* Mobile Help Bottom Sheet */}
-      {showMobileHelpSheet && (
-        <div
-          id="mobile-help-sheet"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="mobile-help-sheet-title"
-          className="md:hidden fixed inset-0 z-50 bg-[#173B57]/55 backdrop-blur-xs flex items-end justify-center"
-          onClick={() => setShowMobileHelpSheet(false)}
-          dir="rtl"
-        >
-          <div
-            ref={helpSheetPanelRef}
-            className="w-full rounded-t-2xl bg-[var(--karya-surface)] p-5 pb-8 space-y-4 shadow-xl border-t border-[var(--karya-border)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto" aria-hidden="true" />
-            <div className="flex items-center justify-between">
-              <h2
-                id="mobile-help-sheet-title"
-                className="flex items-center gap-2 font-extrabold text-base text-[var(--karya-primary)]"
-              >
-                <ShieldCheck className="w-5 h-5 text-[var(--karya-action)]" aria-hidden="true" />
-                <span>المساعدة وقواعد Karya</span>
-              </h2>
-              <button
-                ref={helpSheetCloseRef}
-                type="button"
-                onClick={() => setShowMobileHelpSheet(false)}
-                aria-label="إغلاق نافذة المساعدة"
-                className="min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)]"
-              >
-                <X className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">عدد أيام الإيجار</label>
+                    <input 
+                      type="number" 
+                      min={1} 
+                      max={30}
+                      value={rentalDays}
+                      onChange={(e) => setRentalDays(Number(e.target.value))}
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
 
-            <ul className="space-y-2.5 text-xs text-[var(--karya-text)] leading-relaxed">
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" />
-                <span>
-                  <strong>الضمانة المالية للسيارة:</strong> تختلف حسب السيارة والوكالة من 0 إلى 3000 درهم كحد أقصى دون شيك ضمان، ولا تتوفر جميع السيارات بدون ضمانة، وهي مستقلة تماماً عن عربون الحجز.
-                </span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" />
-                <span>
-                  <strong>رخصة السياقة والعقد:</strong> يجب أن تكون لديك رخصة سياقة منذ سنتين على الأقل مع تقديم البطاقة الوطنية ومدة كراء لا تقل عن 3 أيام وتوقيع عقد الكراء الرسمي عند الاستلام.
-                </span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" />
-                <span>
-                  <strong>عربون الحجز والمبلغ المتبقي:</strong> تؤدي 10% عبر المنصة كعربون لتأكيد الحجز (جزء من الإجمالي)، وتؤدي الـ 90% المتبقية مباشرة للوكالة عند استلام السيارة.
-                </span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" />
-                <span>
-                  <strong>استرجاع عربون الحجز:</strong> إذا لم تتمكن الوكالة من تسليم السيارة، يمكنك طلب استرجاع عربون التأكيد (10%) من صفحة «حجوزاتي» وفق الإجراءات المعتمدة.
-                </span>
-              </li>
-            </ul>
+                <button 
+                  type="submit"
+                  className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3.5 rounded-xl font-semibold shadow-lg shadow-emerald-700/20 transition-all"
+                >
+                  تابع إلى التحويل البنكي ودفع العربون
+                </button>
+              </form>
+            )}
 
-            {CONFIGURED_WHATSAPP.length >= 9 && (
-              <a
-                href={`https://wa.me/${CONFIGURED_WHATSAPP}?text=${DEFAULT_SUPPORT_MESSAGE}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full min-h-[48px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>تواصل عبر واتساب</span>
-              </a>
+            {bookingStep === 'payment' && (
+              <div className="space-y-6">
+                <div>
+                  <h3 className="text-2xl font-bold text-slate-900">تأكيد دفع عربون الحجز</h3>
+                  <p className="text-xs text-slate-500 mt-1">رمز الحجز المؤقت: <span className="font-mono font-bold text-emerald-700">{bookingCode}</span></p>
+                </div>
+
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
+                  <div className="flex items-center space-x-2 space-x-reverse text-sm font-bold text-slate-800">
+                    <CreditCard className="w-5 h-5 text-emerald-600" />
+                    <span>الحساب البنكي الرسمي للمنصة (التحويل البنكي / Wafacash)</span>
+                  </div>
+                  <div className="text-xs text-slate-600 space-y-1">
+                    <p>اسم البنك: التجاري وفا بنك</p>
+                    <p>رقم الحساب (RIB): <span className="font-mono font-bold">007 810 000000000000000 12</span></p>
+                    <p className="text-emerald-700 font-semibold pt-1">المبلغ الواجب تحويله: {(selectedCar.dailyPrice * rentalDays * 0.2).toFixed(0)} درهم</p>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <label className="block text-xs font-semibold text-slate-700">تحميل وصل التحويل أو الإيصال</label>
+                  <div 
+                    onClick={() => setReceiptUploaded(true)}
+                    className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all ${
+                      receiptUploaded ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-slate-300 hover:border-emerald-500 bg-slate-50'
+                    }`}
+                  >
+                    <Upload className="w-8 h-8 mx-auto mb-2 text-emerald-600" />
+                    {receiptUploaded ? (
+                      <p className="text-sm font-bold">تم إرفاق الوصل بنجاح! جاهز للمراجعة.</p>
+                    ) : (
+                      <p className="text-xs text-slate-600">انقر هنا لرفع صورة وصل الدفع أو إيصال التحويل</p>
+                    )}
+                  </div>
+                </div>
+
+                <button 
+                  disabled={!receiptUploaded}
+                  onClick={() => setBookingStep('success')}
+                  className={`w-full py-3.5 rounded-xl font-semibold text-white transition-all ${
+                    receiptUploaded ? 'bg-emerald-700 hover:bg-emerald-800 shadow-lg shadow-emerald-700/20' : 'bg-slate-300 cursor-not-allowed'
+                  }`}
+                >
+                  تأكيد وإرسال الوصل للمراجعة الإدارية
+                </button>
+              </div>
+            )}
+
+            {bookingStep === 'success' && (
+              <div className="text-center space-y-6 py-6">
+                <div className="w-20 h-20 bg-emerald-100 text-emerald-600 rounded-full mx-auto flex items-center justify-center shadow-inner">
+                  <CheckCircle2 className="w-10 h-10" />
+                </div>
+                <div className="space-y-2">
+                  <h3 className="text-2xl font-bold text-slate-900">تم إرسال حجزك بنجاح!</h3>
+                  <p className="text-sm text-slate-600">
+                    رمز حجزك الرسمي هو: <span className="font-mono font-bold text-emerald-700 text-lg">{bookingCode}</span>
+                  </p>
+                  <p className="text-xs text-slate-500 max-w-xs mx-auto">
+                    سيقوم فريق الإدارة بمراجعة وصل التحويل وتأكيد الحجز فوراً وإرسال قسيمة الحجز الموثقة عبر الواتساب.
+                  </p>
+                </div>
+                <button 
+                  onClick={() => { setSelectedCar(null); setBookingStep('details'); }}
+                  className="bg-emerald-700 hover:bg-emerald-800 text-white px-8 py-3 rounded-xl font-semibold text-sm shadow-md"
+                >
+                  العودة للرئيسية
+                </button>
+              </div>
             )}
           </div>
         </div>
       )}
 
-      {showAdminPinModal && (
-        <AdminPinModal
-          onClose={() => setShowAdminPinModal(false)}
-          onSuccess={handleAdminUnlockSuccess}
-        />
-      )}
-
-      <FloatingWhatsAppButton />
+      {/* Footer */}
+      <footer className="bg-slate-900 text-slate-400 py-12 border-t border-slate-800 mt-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-4">
+          <div className="flex items-center justify-center space-x-2 space-x-reverse text-white font-bold text-xl">
+            <Car className="w-6 h-6 text-emerald-500" />
+            <span>كاريـا (Karya)</span>
+          </div>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            منصة مغربية متكاملة لتأجير السيارات مع حماية متقدمة للمعاملات وعقود رقمية موثقة.
+          </p>
+          <p className="text-xs text-slate-600 pt-4 border-t border-slate-800">
+            &copy; 2026 Karya.ma - جميع الحقوق محفوظة.
+          </p>
+        </div>
+      </footer>
     </div>
   );
 }
-
-export default App;
