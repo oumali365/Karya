@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "15"
 document_status: approved_with_reconciliation_notes
-version: 1.11
-last_verified: 2026-12-13
+version: 1.13
+last_verified: 2026-12-14
 source_of_truth: actual_code_and_verified_runtime_evidence
 runtime_status: PARTIAL
 ---
@@ -37,8 +37,8 @@ runtime_status: PARTIAL
 |---|---|---|---|
 | **البناء وفحص الأنواع (`CI`)** | `SOURCE VERIFIED` / `CI TESTED` | لا ينطبق كدليل حي | خط البناء والفحص معرف وناجح في تشغيل CI المرجعي. |
 | **التكامل مع قاعدة معزولة (`CI`)** | `CI TESTED` (على `0001–0020`) | لا يثبت Production | اختبارات SQL تعمل في حاوية معزولة ولا تطبق على الإنتاج. |
-| **استضافة Vercel وStaging** | `SOURCE VERIFIED` جزئياً | `UNVERIFIED` | لا دليل على بيئة Staging مستقلة أو تحقق ربط Vercel الحي. |
-| **المهام المجدولة (`Cron`)** | `SOURCE VERIFIED` | `UNVERIFIED` | المسار وتعاريف الجدولة موجودة؛ التفعيل وسجلات التنفيذ غير مثبتين. |
+| **استضافة Vercel وStaging** | `SOURCE VERIFIED` (`vercel.json` متوافق مع `Hobby`)؛ الربط مسجّل بلا Deployment | `UNVERIFIED` (لا `Preview` منشور ولا `Production` حي) | تم اعتماد خطة `Vercel Hobby` مؤقتاً لنشر `Preview` للاختبار فقط دون السماح بـ`Production`؛ أُزيل تعارض `crons` من `vercel.json` مع بقاء المشروع مربوطاً بـGitHub بلا Deployment حتى `2026-12-14`. |
+| **المهام المجدولة (`Cron`)** | `SOURCE VERIFIED` (إزالة `crons` من `vercel.json` + إضافة `.github/workflows/expire-bookings-cron.yml`) | `UNVERIFIED` | مسار `/api/cron/expire-bookings` والمعالج محفوظان؛ الجدولة الخارجية معدة في GitHub Actions وتنتظر ضبط الأسرار والاختبار العملي بعد نشر Preview. |
 | **المراقبة والتنبيهات الخارجية** | `MISSING` | `UNVERIFIED` | لا تكامل مثبت مع Sentry أو APM أو Uptime خارجي. |
 | **النسخ الاحتياطي وDR** | `PLANNED` / `MISSING` | `UNVERIFIED` | غياب دليل `PITR` وقيم `RTO/RPO` وتجربة استعادة لـDB وStorage. |
 | **آلية التراجع (`Rollback`)** | `PLANNED` / `MISSING` | `UNVERIFIED` | لا سكربت تراجع آلي أو خطة Instant Rollback مجربة وموثقة. |
@@ -48,8 +48,11 @@ runtime_status: PARTIAL
 ## 2. بيئات التشغيل وضبط النشر
 
 - **بيئة التطوير (`Development`):** تطوير وفحص محلي دون استخدام أسرار Production أو بياناته. تعتمد أوامر التشغيل والفحص على `package.json` الموثقة في [03](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md)، ويعتمد التشغيل الخادمي (`npm start`) على `NODE_ENV` في تقديم أصول الإنتاج المبنية (`dist/`).
-- **بيئة التجربة (`Staging`):** لا يوجد دليل على توفر بيئة `Staging` مستقلة ومتكاملة حالياً؛ إنشاؤها وعزلها عن الإنتاج متطلب أساسي قبل التغييرات الحساسة.
-- **بيئة الإنتاج (`Production`):** ربط مشروع Vercel والنطاق الرسمي ومتغيرات البيئة الفعلية وتفاصيل الخطة غير مثبتة في الأدلة المتوفرة. تُحفظ أسرار الخادم في مدير أسرار الاستضافة فقط دون وضعها في `VITE_*` ([06](./06_SECURITY_AND_INVARIANTS.md)).
+- **بيئة التجربة والـ`Preview` (قرار `Vercel Hobby` المؤقت — `SOURCE VERIFIED` مصدره، `UNVERIFIED` حياً):**
+  - أُقرّ اعتماد خطة `Vercel Hobby` مؤقتاً بهدف وحيد هو نشر `Preview` للاختبار فقط، مع تأجيل الترقية إلى الخطة المدفوعة المطلوبة لاحقاً عند الحاجة إلى خصائصها التشغيلية.
+  - لا يعني هذا القرار السماح بنشر `Production` أو اعتبار المنصة جاهزة للإنتاج؛ تبقى بوابات الإطلاق الخمس في [08](./08_BUILD_PHASES_AND_READINESS.md) حاكمة قبل أي نشر حي.
+  - أُزيل تعريف `crons` من `vercel.json` لإزالة تعارض خطة `Hobby` وتجهيز النشر التجريبي، بينما يظل مشروع Vercel المسجل والمربوط بمستودع GitHub دون أي `Deployment` منفّذ حتى `2026-12-14` (`UNVERIFIED`).
+- **بيئة الإنتاج (`Production`):** النشر غير مفعّل وغير مسموح به بموجب قرار `Hobby` المؤقت الحالي (`UNVERIFIED`). تُحفظ أسرار الخادم عند النشر في مدير أسرار الاستضافة فقط دون وضعها في `VITE_*` ([06](./06_SECURITY_AND_INVARIANTS.md)).
 
 ---
 
@@ -64,6 +67,8 @@ runtime_status: PARTIAL
 | `build-and-test` | فحص TypeScript (`npm run lint`)، البناء (`npm run build`)، واختبارات `Vitest` (`npm test`). | لا يشغّل ESLint مستقلاً ولا ينفذ نشراً تلقائياً (`CD`). |
 | `database-integration` | تشغيل Supabase محلية معزولة، تطبيق الترحيلات المتسلسلة، وتشغيل اختبارات `supabase/test/*.sql` عبر `psql`. | لا يتصل بقاعدة Production ولا يعدّلها. |
 
+*(كما يتضمن `.github/workflows/` مسار الجدولة الخارجية المؤقت `expire-bookings-cron.yml` الموثّق في `§4.1.3`.)*
+
 ### 3.2 مرجعية الأدلة المتوفرة
 
 - **مرجع `CI` الموثق (`CI TESTED`):** Run [48511255953](https://github.com/oumali365/KARYA.V3/actions/runs/48511255953) نجح في الوظيفتين على السلسلة `0001–0020` (مسبوقاً بتشغيل تاريخي #155 على `0001–0019`).
@@ -75,15 +80,50 @@ runtime_status: PARTIAL
 
 ### 4.1 مهمة انتهاء الحجوزات والإتمام التلقائي
 
-يعرّف `vercel.json` جدولة المسار `/api/cron/expire-bookings` بتردد كل عشر دقائق (`*/10 * * * *`):
+نُفّذ فصل جدولة Vercel عن المعالج الخادمي لتتوافق تهيئة النشر مؤقتاً مع قيود خطة `Vercel Hobby` (`SOURCE VERIFIED` بتاريخ `2026-12-14`):
 
-- **المصادقة وطرق الطلب:** يقبل `GET` و`POST` فقط ويرفض غيرهما بـ`405`، ويتطلب ترويسة `Authorization: Bearer CRON_SECRET` بمقارنة آمنة زمنياً (`401` عند الاختلال، `503` عند تعذر العميل الخادمي).
-- **عزل الأخطاء:** ينفذ المعالج عمليتين مستقلتين (`expire_stale_pending_bookings` و`auto_complete_returned_bookings`)؛ نجاحهما يعيد `200`، بينما يعيد الفشل الجزئي أو الكلي `500` مع تقرير JSON مفصل ومعرف ارتباط `X-Correlation-Id`.
-- **قيد الخطة والتفعيل:** يجب مطابقة تردد عشر دقائق مع خطة Vercel الفعلية أو اعتماد مجدول خارجي مصادق عليه. وجود الجدولة في `vercel.json` أو كتلة `pg_cron` الاختيارية في الترحيل `0006` لا يثبت التفعيل الحي في الإنتاج.
+- **المصادقة وطرق الطلب (`SOURCE VERIFIED`):** يقبل المعالج في `/api/cron/expire-bookings` (`api/cron/expire-bookings.ts` و`src/server/cronHandlers.ts`) طريقتي `GET` و`POST` فقط ويرفض غيرهما بـ`405`، ويتطلب ترويسة `Authorization: Bearer CRON_SECRET` بمقارنة آمنة زمنياً (`401` عند الاختلال، `503` عند تعذر العميل الخادمي).
+- **عزل الأخطاء (`SOURCE VERIFIED`):** ينفذ `src/server/cronHandlers.ts` عمليتين مستقلتين (`expire_stale_pending_bookings` و`auto_complete_returned_bookings`)؛ نجاحهما يعيد `200`، بينما يعيد الفشل الجزئي أو الكلي `500` مع تقرير JSON مفصل ومعرف ارتباط `X-Correlation-Id`.
+- **إزالة `Vercel Cron` مؤقتاً (`SOURCE VERIFIED`):**
+  - تردد `"*/10 * * * *"` غير متوافق مع قيود `Cron` في خطة `Vercel Hobby`.
+  - أُزيلت خاصية `"crons"` فقط من `vercel.json` لتسهيل نشر `Preview` للاختبار على خطة `Hobby`.
+  - لا يزال المسار الخادمي وكتلة `pg_cron` الاختيارية في الترحيل `0006` غير مفعّلين حياً (`UNVERIFIED`) حتى ضبط البيئة واختبار الاستدعاء الفعلي.
+
+#### 4.1.1 الملفات والإعدادات المحفوظة (`SOURCE VERIFIED`)
+
+حُفظت العناصر التالية كاملةً دون حذف أو تعديل عند إزالة `"crons"` من `vercel.json`:
+
+- `api/cron/expire-bookings.ts`
+- `src/server/cronHandlers.ts`
+- المسار `/api/cron/expire-bookings`
+- العمليتان `expire_stale_pending_bookings` و`auto_complete_returned_bookings`
+- المصادقة بواسطة `CRON_SECRET`
+- جميع إعدادات `headers` (`X-Robots-Tag: noindex, nofollow`) و`rewrites` (SPA fallback إلى `/index.html`) في `vercel.json`
+- بقية إعدادات Vercel وGit ومتغيرات البيئة.
+
+#### 4.1.2 التحقق بالاختبارات (`SOURCE VERIFIED` / `TEST REPORTED`)
+
+- عُدّل الاختبار `src/lib/__tests__/karyaSeoFoundation.test.ts` بحيث:
+  - يتحقق من غياب `vercelConfig.crons` لتوافق خطة `Hobby`.
+  - يواصل التحقق من سلامة جميع قواعد `headers` و`rewrites` في `vercel.json`.
+  - يتحقق من وجود إعداد الجدولة الخارجية في `.github/workflows/expire-bookings-cron.yml` (`schedule` كل 10 دقائق، `workflow_dispatch`، `concurrency`، `timeout-minutes`، استخدام `secrets.KARYA_CRON_URL` و`secrets.KARYA_CRON_SECRET`، وفحص رمز HTTP) ومن بقاء `api/cron/expire-bookings.ts` و`src/server/cronHandlers.ts`.
+- كما تواصل اختبارات `src/lib/__tests__/karyaCronHandlers.test.ts` التحقق من المصادقة بـ`CRON_SECRET` وعزل العمليتين واستجابات `200`/`401`/`500`.
+
+#### 4.1.3 الجدولة الخارجية عبر GitHub Actions وخطة العودة (`SOURCE VERIFIED` في المصدر، `UNVERIFIED` حياً)
+
+- **مسار العمل المضاف (`.github/workflows/expire-bookings-cron.yml`):**
+  - يضبط `schedule` بتردد `'*/10 * * * *'` و`workflow_dispatch` للتشغيل والاختبار اليدوي.
+  - يفرض `concurrency` (`group: karya-expire-bookings-cron`, `cancel-in-progress: false`) لمنع تداخل التشغيلات دون قطع تنفيذ جارٍ، ومهلة تنفيذ (`timeout-minutes: 5` مع مهلات اتصال وطلب `curl`).
+  - يستدعي عنوان `KARYA_CRON_URL` بطريقة `POST` مع `Authorization: Bearer KARYA_CRON_SECRET`، ويتحقق من رمز استجابة HTTP (`2xx`) ويفشل التشغيل (`exit 1`) عند غياب الأسرار أو خطأ البروتوكول أو أي حالة غير ناجحة.
+- **إعداد GitHub Secrets (`PENDING OWNER ACTION`):** يجب تخزين `KARYA_CRON_URL` و`KARYA_CRON_SECRET` في `GitHub Actions Secrets` حصراً (بحيث يطابق `KARYA_CRON_SECRET` قيمة `CRON_SECRET` على Vercel، ويشير `KARYA_CRON_URL` إلى رابط `https://.../api/cron/expire-bookings`)، مع حظر وضع أي سر في الكود أو ملفات YAML أو السجلات ([06](./06_SECURITY_AND_INVARIANTS.md) و[20](./20_ENGINEERING_EVIDENCE_COLLECTION.md)).
+- **حدود التوقيت وآلية الاختبار والتحقق (`UNVERIFIED` حياً حتى الاختبار):**
+  - جدولة `schedule` في `GitHub Actions` عرضة للتأخر عن موعدها المحدد تحت ضغط المشغّلات، لذا لا يُفترض تنفيذها بدقة كل 10 دقائق.
+  - لا تُعتبر الجدولة الخارجية مفعّلة إلا بعد نشر `Preview`، وضبط `KARYA_CRON_URL` و`KARYA_CRON_SECRET`، وتشغيل `workflow_dispatch` يدوياً والتحقق من استجابة `200` وسجل العمليتين في الاستجابة وغياب أي تسريب للأسرار.
+- **خطة العودة بعد الترقية (`PLANNED`):** بعد الترقية مستقبلاً إلى خطة Vercel مدفوعة تدعم التردد المطلوب، يُعاد تعريف `crons` في `vercel.json` بتردد `"*/10 * * * *"` ويُحدّث `karyaSeoFoundation.test.ts` تبعاً لذلك، ولا يُعطّل أو يُحذف `.github/workflows/expire-bookings-cron.yml` إلا بعد التحقق العملي من تفعيل `Vercel Cron` ونجاح تشغيلاته لتجنب توقف الصيانة أو ازدواجية التنفيذ.
 
 ### 4.2 النشر والتراجع (`Deployment & Rollback`)
 
-- **حدود النشر:** خط `CI` الحالي لا ينشر إلى Vercel ولا يطبق الترحيلات على الإنتاج؛ أي نشر أو تطبيق ترحيلات يتم بإجراء صريح ومراقب بعد موافقة المالك.
+- **حدود النشر:** خط `CI` الحالي لا ينشر إلى Vercel ولا يطبق الترحيلات على الإنتاج؛ مشروع Vercel مسجل ومربوط بـGitHub لكنه لم يبدأ أي `Deployment` حتى `2026-12-14` (`UNVERIFIED`)، ويقتصر الهدف المرحلي لخطة `Hobby` على نشر `Preview` للاختبار بعد إزالة `crons` من `vercel.json`، بينما يبقى أي نشر `Production` أو تطبيق ترحيلات خاضعاً لبوابات [08](./08_BUILD_PHASES_AND_READINESS.md) وموافقة المالك.
 - **غياب التراجع الآلي عن القاعدة:** لا توجد سكربتات `Rollback` آلية لترحيلات قاعدة البيانات. يُحظر تعديل أو إعادة تشغيل ترحيل تاريخي للتراجع؛ أي تصحيح لقاعدة البيانات الحية يتطلب ترحيلاً أمامياً جديداً (`Append-Only`) وفق [05](./05_DATABASE_AND_MIGRATIONS.md).
 - **خيار `Instant Rollback`:** يظل التراجع السريع للواجهة/الـServerless عبر Vercel خياراً نظرياً غير مختبر ومعلق الاعتماد.
 
@@ -148,7 +188,8 @@ runtime_status: PARTIAL
 | الخطر | الحالة | الأثر |
 |---|---|---|
 | **غياب بيئة `Staging` مستقلة** | `MISSING` | عدم توفر تحقق مرحلي معزول قبل النشر الحي. |
-| **عدم إثبات تفعيل `Cron` وخطة Vercel** | `UNVERIFIED` | احتمال تأخر انتهاء الحجوزات المعلقة والإتمام التلقائي. |
+| **عدم بدء النشر (`Deployment`) وإعداد أسرار الجدولة الخارجية** | `UNVERIFIED` / `PENDING OWNER ACTION` | أُزيل عائق `crons` من `vercel.json` وأُضيف مسار `GitHub Actions`، لكن مشروع Vercel لم يبدأ أي Deployment حتى `2026-12-14` ولم تُضبط `KARYA_CRON_URL` و`KARYA_CRON_SECRET` وتُختبر عملياً بعد. |
+| **احتمال تأخر المجدول البديل (`GitHub Actions`)** | `SOURCE VERIFIED` (معرّف) / `UNVERIFIED` حياً | احتمال تأخر تنفيذ المهام المجدولة عن تردد 10 دقائق تحت ضغط مشغّلات GitHub، وتأخر انتهاء الحجوزات المعلقة والإتمام التلقائي قبل الترقية وإعادة `Vercel Cron`. |
 | **غياب المراقبة والتنبيهات الخارجية** | `MISSING` | تأخر اكتشاف أعطال الإنتاج أو فشل المهام المجدولة. |
 | **غياب دليل النسخ الاحتياطي و`PITR`/`DR`** | `UNVERIFIED` | عدم وجود إثبات عملي لإمكانية الاستعادة ضمن `RTO/RPO`. |
 | **غياب إجراء `Rollback` موثق ومختبر** | `MISSING` / `PLANNED` | إطالة زمن التعافي عند حدوث نشر معيب. |
@@ -157,8 +198,10 @@ runtime_status: PARTIAL
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| `1.13` | `2026-12-14` | توثيق تنفيذ تهيئة `Vercel Hobby` المؤقتة في المصدر: إزالة `crons` من `vercel.json` مع الحفاظ على `headers` و`rewrites` ومسار ومعالج `Cron`، إضافة مسار الجدولة الخارجية `.github/workflows/expire-bookings-cron.yml` (`schedule`، `workflow_dispatch`، `concurrency`، مهلة، وفحص HTTP) عبر أسرار `KARYA_CRON_URL` و`KARYA_CRON_SECRET`، وتحديث `karyaSeoFoundation.test.ts`، وتحديد آلية الاختبار والتحقق وإجراء العودة إلى `Vercel Cron` بعد الترقية. |
+| `1.12` | `2026-12-14` | توثيق اعتماد خطة `Vercel Hobby` مؤقتاً لنشر `Preview` للاختبار فقط (مع بقاء المشروع مربوطاً بـGitHub دون أي Deployment حتى `2026-12-14` ومنع اعتبار المنصة جاهزة للـ`Production`)؛ توثيق خطة إزالة `crons` مؤقتاً من `vercel.json` لعدم توافق `*/10 * * * *` مع `Hobby` دون ادعاء التنفيذ الفعلي، مع تحديد الملفات والإعدادات الواجب الحفاظ عليها، وضرورة تكييف `src/lib/__tests__/karyaSeoFoundation.test.ts` مع الإبقاء على فحوص `headers` و`rewrites`، ودراسة جدولة `GitHub Actions` البديلة بأسرار محمية وتوثيق احتمال تأخرها، ومسار العودة إلى `Vercel Cron` بعد الترقية مع التحقق المسبق لمنع التوقف أو الازدواجية. |
 | `1.11` | `2026-12-13` | إعادة سياقة المرجع ضمن نطاقه المملوك (SSOT): إزالة جدول تصنيفات الأدلة (إلى `20`) وجدول أوامر `package.json` (إلى `03`) وتفاصيل أعداد الاختبارات وسجل الترحيلات المكرر (إلى `05` و`20`)، والتركيز على البناء وCI وCron والنشر والتراجع والنسخ الاحتياطي والمراقبة وإدارة الحوادث. |
 | `1.10` | `2026-12-13` | مزامنة لقطة المصدر وإدراج `agency-logos` ضمن نطاق نسخ Storage الاحتياطي. |
 | `1.9` | `2026-12-10` | تحديث دليل CI إلى Run `48511255953` وفصل فجوات Vercel وCron وDR. |
 
-**حالة المرجع:** `approved_with_reconciliation_notes` — `v1.11`. حالة التشغيل الحي الإجمالية `PARTIAL`؛ لا يثبت هذا المرجع نشر Vercel أو تفعيل `Cron` أو جاهزية الاستعادة.
+**حالة المرجع:** `approved_with_reconciliation_notes` — `v1.13`. حالة التشغيل الحي الإجمالية `PARTIAL`؛ التهيئة المصدرية لـ`Vercel Hobby` والجدولة الخارجية في GitHub Actions مكتملة في المستودع (`SOURCE VERIFIED`)، ولا يثبت هذا المرجع نشر أي `Preview` أو `Production` أو ضبط الأسرار وتفعيل المجدول حياً بعد.
