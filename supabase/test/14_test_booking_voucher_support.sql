@@ -39,7 +39,14 @@ BEGIN
         'T14.5 Failed: agency_verify_booking_voucher_v1 search_path must not contain pg_temp';
 
     -- 3. Seed isolated agency, second agency, car, session, and booking
-    SELECT id INTO v_catalog_id FROM public.car_catalog LIMIT 1;
+    SELECT id INTO v_catalog_id
+    FROM public.car_catalog
+    WHERE brand = 'Dacia'
+      AND model = 'Duster'
+    LIMIT 1;
+
+    ASSERT v_catalog_id IS NOT NULL,
+        'T14: Dacia Duster must exist in central catalog';
 
     INSERT INTO public.agencies (name, phone, city, pin_hash, verification_status, terms_accepted_at)
     VALUES ('وكالة البطاقة الاختبارية', '0661998877', 'Casablanca', extensions.crypt('1234', extensions.gen_salt('bf')), 'verified', NOW())
