@@ -93,7 +93,8 @@ BEGIN
     END;
 
     -- 5. Transition to payment_verified -> both RPCs succeed, increment counter, expose active PII
-    UPDATE public.bookings SET status = 'payment_verified' WHERE id = v_booking_id;
+    PERFORM public.transition_booking_status(v_booking_id, 'payment_uploaded', 'customer', '0662334455', 'إرفاق وصل الدفع');
+    PERFORM public.transition_booking_status(v_booking_id, 'payment_verified', 'admin', 'admin_1', 'تأكيد استلام العربون');
 
     v_cust_out := public.get_booking_voucher_for_customer_v1(v_booking_code, NULL, v_token_hash);
     ASSERT (v_cust_out ->> 'booking_code') = v_booking_code, 'T14.8 Failed: booking_code mismatch';
@@ -120,7 +121,13 @@ BEGIN
     ASSERT v_audit_count = 1, 'T14.15 Failed: audit log must record voucher verification';
 
     -- 6. Closed booking (completed) masks customer PII in verification output
-    UPDATE public.bookings SET status = 'completed' WHERE id = v_booking_id;
+    PERFORM public.transition_booking_status(v_booking_id, 'confirmed', 'agency', v_agency_id::TEXT, 'تأكيد الحجز');
+    PERFORM public.transition_booking_status(v_booking_id, 'ready_for_pickup', 'agency', v_agency_id::TEXT, 'جاهز');
+    PERFORM public.transition_booking_status(v_booking_id, 'car_delivered', 'agency', v_agency_id::TEXT, 'تسليم');
+    PERFORM public.transition_booking_status(v_booking_id, 'rental_in_progress', 'agency', v_agency_id::TEXT, 'انطلاق');
+    PERFORM public.transition_booking_status(v_booking_id, 'returned', 'agency', v_agency_id::TEXT, 'إرجاع');
+    PERFORM public.transition_booking_status(v_booking_id, 'completed', 'agency', v_agency_id::TEXT, 'إغلاق');
+
     v_ver_out := public.agency_verify_booking_voucher_v1(v_agency_id, v_agency_sess, v_booking_code, v_booking_id);
     ASSERT (v_ver_out ->> 'pii_masked')::BOOLEAN = true, 'T14.16 Failed: completed booking must mask PII';
     ASSERT NULLIF(v_ver_out ->> 'customer_phone', '') IS NULL, 'T14.17 Failed: customer_phone must be NULL on completed booking';
