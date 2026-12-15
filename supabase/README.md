@@ -69,7 +69,7 @@ supabase/
 
 ## 4. قائمة فحص القراءة فقط قبل أي ترقية إنتاجية (`Read-Only Preflight`)
 
-قبل اعتماد أي ترحيل جديد (مثل `0021–0023`) على `Production`، يُشترط إجراء فحص **قراءة فقط** للتأكد من حالة البيئة الحية:
+قبل اعتماد أي ترحيل جديد (مثل `0021–0026`) على `Production` أو بعد تهيئة قاعدة جديدة، يُشترط إجراء فحص **قراءة فقط** للتأكد من حالة البيئة الحية:
 1. استعلام `supabase_migrations.schema_migrations` للتحقق من الإصدارات المسجلة.
 2. التحقق من تعريفات الدوال الحية و`search_path` وامتيازات التنفيذ (`pg_proc` و`pg_namespace`).
 3. فحص حالة تفعيل مشغلات سياسة الضمانة (`0018`) والكتالوج (`0019`).
@@ -102,18 +102,20 @@ supabase/
 
 ### أ. متغيرات الواجهة (مكشوفة للمتصفح — تبدأ بـ `VITE_*`)
 - `VITE_SUPABASE_URL`: رابط مشروع Supabase.
-- `VITE_SUPABASE_ANON_KEY`: مفتاح Supabase العام الخاضع لسياسات RLS.
+- `VITE_SUPABASE_ANON_KEY`: مفتاح Supabase العام / Publishable Key الخاضع لسياسات RLS.
 - `VITE_SUPPORT_WHATSAPP`: رقم دعم الواتساب الاختياري.
 - `VITE_SITE_URL`: عنوان الموقع الأساسي للإنتاج (لـ Canonical SEO).
 
 ### ب. متغيرات الخادم (سرية حصراً — لا تُكشف للمتصفح)
 - `SUPABASE_URL`: رابط Supabase للخادم.
-- `SUPABASE_SERVICE_ROLE_KEY`: مفتاح خادم حساس جداً يتجاوز RLS.
-- `ADMIN_PIN`: رمز PIN الإداري.
-- `ADMIN_SESSION_SECRET`: سر توقيع جلسات الإدارة (32 محرفاً على الأقل).
+- `SUPABASE_SERVICE_ROLE_KEY`: مفتاح الخادم السري الحساس الذي يتجاوز RLS.
+- `ADMIN_PIN`: رمز PIN الإداري (اختياري عند الاقتصار على Supabase Auth).
+- `ADMIN_SESSION_SECRET`: سر توقيع جلسات الإدارة والوكالات (32 محرفاً على الأقل).
 - `RATE_LIMIT_SECRET`: سر مستقل لـ HMAC Rate Limiting (32 محرفاً على الأقل).
+- `VOUCHER_SIGNING_SECRET`: سر مستقل لتوقيع رموز QR لبطاقات الحجز وعزلها عن سر الجلسات (32 محرفاً على الأقل).
 - `CRON_SECRET`: مصادقة استدعاء نقطة Cron.
-- `ALLOWED_ORIGINS`: النطاقات المسموح لها بالربط أو الطلبات عبر CORS.
+- `ALLOWED_ORIGINS` و`SITE_URL`: النطاقات المسموح لها بالربط والطلبات عبر `CSRF/Origin`.
+- *(اختيارياً للتشغيل: `DISABLE_INTERNAL_CRON=true` لتعطيل مجدول `server.ts`، و`VITE_VERCEL_ENV`/`APP_URL` التلقائيين في منصات الاستضافة.)*
 
 *(ملاحظة: مفتاح `SUPABASE_ANON_KEY` في القالب غير مستهلك برمجياً والاعتماد على `VITE_SUPABASE_ANON_KEY`.)*
 
@@ -159,7 +161,7 @@ openssl rand -hex 32
 
 بعد النشر، نفّذ الفحوص التالية للتأكد من سلامة الاستجابة:
 1. فتح الصفحة الرئيسية `/` والتأكد من تحميل الواجهة.
-2. التحقق من استجابة `GET /api/health` (الرمز 200).
+2. التحقق من استجابة `GET /api/health` و`GET /api/health?check=db` (الرمز 200، واكتمال مؤشرات `readiness` غير الحساسة).
 3. فحص ترويسات `X-Robots-Tag` لمسارات `/admin-portal` و`/agency` و`/api/`.
 4. مراجعة سجلات وظائف Vercel Serverless Functions بحثاً عن أخطاء في الاتصال أو الإعدادات.
 
@@ -169,6 +171,7 @@ openssl rand -hex 32
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| `v2.7` | `2026-12-15` | مواءمة السلسلة إلى `0001–0026`، فصل `seed.sql` عن `seed.dev.sql`، إضافة `VOUCHER_SIGNING_SECRET` و`/api/health?check=db` والمجدول الداخلي في `server.ts` وتوثيق عقود `§7.1`. |
 | `v2.6` | `2026-12-13` | إعادة هيكلة الدليل ليغطي بنية `supabase/`، خطوات تشغيل الترحيلات واختبارات `SQL` محلياً، تفاصيل حاويات `Storage` (`payment-receipts`، `car-photos`، `agency-logos`)، قائمة الفحص السابقة للنشر (`Preflight`)، ومتغيرات البيئة (`ALLOWED_ORIGINS`) وتصحيح وصف ترويسات `vercel.json` إلى `X-Robots-Tag`. |
 | `v2.5` | `2026-12-13` | مزامنة نطاق المصدر إلى `0001–0023` وحاوية `agency-logos` ومسار بطاقة الحجز. |
 

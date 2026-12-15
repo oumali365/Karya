@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "14"
 document_status: approved_with_reconciliation_notes
-version: 2.0
-last_verified: 2026-12-13
+version: 2.1
+last_verified: 2026-12-15
 source_of_truth: actual_code_and_verified_runtime_evidence
 runtime_status: PARTIAL
 ---
@@ -69,7 +69,7 @@ runtime_status: PARTIAL
 
 ## 3. الاستضافة والجدولة وGitHub Actions
 
-- **استضافة Vercel:** يحدد `vercel.json` إعادة كتابة SPA، الترويسات، وجدولة `/api/cron/expire-bookings`. يظل ربط حساب Vercel، وتطابق الخطة مع تردد الجدولة (كل عشر دقائق)، وتفعيل `Cron` الفعلي في الإنتاج `UNVERIFIED` (أو يتطلب مجدولاً خارجياً محمياً بـ`CRON_SECRET`).
+- **استضافة Vercel والجدولة:** يحدد `vercel.json` إعادة كتابة SPA، الترويسات، وجدولة `/api/cron/expire-bookings`؛ كما يوفر `server.ts` مجدولاً داخلياً بديلاً (`startInternalMaintenanceScheduler`) للتشغيل المستقل خارج Vercel. يظل ربط الاستضافة وتطابق الخطة وتفعيل `Cron` الفعلي في الإنتاج `UNVERIFIED` (أو يتطلب مجدولاً خارجياً محمياً بـ`CRON_SECRET`).
 - **التكامل المستمر (`GitHub Actions`):** يشغّل `.github/workflows/ci.yml` بيئة اختبارات معزولة؛ ولا يملك صلاحية نشر مستمر (`CD`) أو اتصال بقاعدة Production.
 
 *(تفاصيل أوامر البناء، سجلات تشغيل CI، وإعدادات Cron والنشر والتراجع مملوكة للمرجع [15](./15_DEVOPS_AND_INCIDENT_RESPONSE.md).)*
@@ -111,7 +111,7 @@ runtime_status: PARTIAL
 
 - **البريد الإلكتروني (`SMTP`):** يُستخدم البريد لمصادقة المشرفين عبر `Supabase Auth` فقط؛ لا توجد مكتبة أو مزود خارجي لإرسال الإشعارات البريدية.
 - **التحليلات والمراقبة الخارجية:** لا يوجد ربط مع `GA4` أو `PostHog` أو `Plausible` أو `Sentry` أو `Datadog` أو `Uptime` خارجي؛ تقتصر الرؤية الحالية على أدوات داخلية (`/api/health` و`X-Correlation-Id` و`audit_logs` و`get_operational_metrics`).
-- **مفاتيح المزودين والبيئة:** يملك المرجع [03](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) جرد `.env.example` الكامل (`12` إدخالاً)، ويملك [06](./06_SECURITY_AND_INVARIANTS.md) شروط الأسرار. مفاتيح المزودين غير المنفذين (`GEMINI_API_KEY`، `SMTP`، `Sentry`، `WhatsApp Cloud API`) غير موجودة في القالب ولا يجب عرض خدماتها كمتاحة.
+- **مفاتيح المزودين والبيئة:** يملك المرجع [03](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) جرد `.env.example` الكامل (`14` إدخالاً)، ويملك [06](./06_SECURITY_AND_INVARIANTS.md) شروط الأسرار. مفاتيح المزودين غير المنفذين (`GEMINI_API_KEY`، `SMTP`، `Sentry`، `WhatsApp Cloud API`) غير موجودة في القالب ولا يجب عرض خدماتها كمتاحة.
 
 ---
 
@@ -119,7 +119,7 @@ runtime_status: PARTIAL
 
 ### 7.1 فجوات التكامل المفتوحة
 
-1. **بيئة Supabase الحية:** استكمال فحص الحاويات وسياسات `Storage` و`Realtime` وتعريفات الدوال بعد `0001–0020` وتطبيق `0021–0023`.
+1. **بيئة Supabase الحية الجديدة:** تطبيق وفحص `0001–0026` و`seed.sql` والحاويات وسياسات `Storage` و`Realtime` على المشروع الجديد المستهدف.
 2. **Vercel وCron وSEO:** إثبات الربط السحابي وتفعيل الجدولة وتوثيق ملكية النطاق و`GSC`.
 3. **القدرات المفقودة (`MISSING`):** الدفع الإلكتروني، إرسال البريد، `Gemini/OCR`، الخرائط، وأدوات التحليلات والمراقبة الخارجية.
 4. **معالجة `WhatsApp`:** تحديث القالب المالي القديم وتقليل `PII` في الروابط.
@@ -128,7 +128,8 @@ runtime_status: PARTIAL
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| `2.1` | `2026-12-15` | تحديث الإحالة إلى `14` إدخالاً في `.env.example` وإضافة المجدول الداخلي البديل في `server.ts` ونطاق `0001–0026` للبيئة الجديدة. |
 | `2.0` | `2026-12-13` | إعادة سياقة المرجع ضمن نطاقه المملوك (SSOT): إزالة جرد الترحيلات الكامل وتفاصيل `Rate Limiting` وعدد مسارات `API` وجدول `.env.example` وحزم الواجهة الأساسية (المحالة إلى `03`/`05`/`06`/`15`/`20`)، والتركيز على المزودين الخارجيين وحدود الربط والفجوات. |
 | `1.9` | `2026-12-13` | مزامنة المصدر (`0021–0023` و`agency-logos` و`qrcode` المحلية) وتحديد نطاق Production عند `0001–0020`. |
 
-**حالة المرجع:** `approved_with_reconciliation_notes` — `v2.0`. هذا المرجع مالك لجرد التكاملات الخارجية وحالتها دون تكرار المواصفات الداخلية للنظام.
+**حالة المرجع:** `approved_with_reconciliation_notes` — `v2.1`. هذا المرجع مالك لجرد التكاملات الخارجية وحالتها دون تكرار المواصفات الداخلية للنظام.

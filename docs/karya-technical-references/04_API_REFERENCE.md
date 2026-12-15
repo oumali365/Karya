@@ -2,10 +2,10 @@
 project: Karya
 reference_id: "04"
 document_status: approved_with_reconciliation_notes
-version: 2.6
-last_verified: 2026-12-13
+version: 2.7
+last_verified: 2026-12-15
 source_of_truth: actual_code
-endpoints_total: 16
+endpoints_total: 22
 runtime_status: SOURCE_VERIFIED
 ---
 
@@ -19,7 +19,7 @@ runtime_status: SOURCE_VERIFIED
 
 ```mermaid
 flowchart LR
-  UI["React UI"] --> R["16 API route files"]
+  UI["React UI"] --> R["22 API route files"]
   CRON["Scheduled caller"] --> R
   R --> H["src/server handlers"]
   H --> G["Validation • Auth • CSRF • Rate Limit"]
@@ -33,21 +33,21 @@ flowchart LR
 
 | المجموعة | المسارات | العدد |
 |---|---|---:|
-| النظام | GET /api/health | 1 |
+| النظام | GET /api/health (مع ?check=db للجاهزية غير الحساسة) | 1 |
 | المهام | GET/POST /api/cron/expire-bookings | 1 |
-| العميل | POST /api/bookings/receipt-upload، POST /api/bookings/receipt-submit، POST /api/bookings/voucher | 3 |
+| العميل | create، lookup، cancel-draft، refund، review، complaint، receipt-upload، receipt-submit، voucher | 9 |
 | الوكالة | session، auth، logout، data، action | 5 |
 | الإدارة | session، verify-pin، logout، dashboard، receipt-url، action | 6 |
-| **المجموع** | **16 ملف مسار** | **16** |
+| **المجموع** | **22 ملف مسار** | **22** |
 
 ## 3. المصادقة والحماية المشتركة
 
 - **الإدارة:** جلسة Cookie موقعة ومخزنة قابلة للإبطال، أو Supabase JWT إداري بعد التحقق من ارتباط المستخدم بسجل platform_admins. مسار verify-pin يصدر جلسة بعد التحقق من PIN أو RPC المعتمد.
 - **الوكالة:** Cookie جلسة مرتبطة بسجل agency_sessions، مع التحقق من صلاحيتها وحالة الوكالة وإبطال الجلسات الملغاة.
-- **CSRF:** يطبق على طلبات التعديل المعتمدة على جلسة المتصفح عبر ترويسات الطلب والتحقق من Origin/المضيف. لا يطبق على GET/HEAD/OPTIONS. رفع الوصل وإرساله يعتمدان Bearer customer_access_token مع تحقق Origin صارم؛ لا يعتمدان Cookie جلسة متصفح.
+- **CSRF:** يطبق على طلبات التعديل المعتمدة على جلسة المتصفح عبر ترويسات الطلب والتحقق من Origin/المضيف. لا يطبق على GET/HEAD/OPTIONS. المسارات المعتمدة على رمز الوصول (`customer_access_token`) تتحقق من `Origin`/CSRF وحصر تنفيذ RPCs العميل في `service_role`.
 - **Cookies:** HttpOnly وPath=/؛ خصائص Secure وSameSite تختلف بين HTTPS والتطوير المحلي وفق تنفيذ الخادم. لا تحفظ PIN أو أسرار الجلسات في تخزين المتصفح.
-- **Rate Limiting:** حدود منفصلة لدخول الإدارة والوكالة وإصدار رابط رفع الوصل. يستخدم الإنتاج RPC ومخزناً مركزياً؛ ويجب أن يفشل المسار بأمان عند تعذر الخدمة، لا أن يتجاوز الحماية بذاكرة محلية.
-- تتطلب بيئة الإنتاج أسرار ADMIN_SESSION_SECRET وRATE_LIMIT_SECRET. لا توثق قيمها ولا تكشفها في السجلات.
+- **Rate Limiting:** حدود منفصلة لدخول الإدارة والوكالة وإصدار رابط رفع الوصل ومسارات الحجز والبطاقة. يستخدم الإنتاج RPC ومخزناً مركزياً؛ ويجب أن يفشل المسار بأمان عند تعذر الخدمة، لا أن يتجاوز الحماية بذاكرة محلية.
+- تتطلب بيئة الإنتاج أسرار ADMIN_SESSION_SECRET وRATE_LIMIT_SECRET وVOUCHER_SIGNING_SECRET (بطول >= 32 محرفاً لكل منها). لا توثق قيمها ولا تكشفها في السجلات.
 
 تفاصيل تنفيذ الأمن وحدود الثقة في [06](./06_SECURITY_AND_INVARIANTS.md).
 
@@ -55,13 +55,19 @@ flowchart LR
 
 | المسار | الوظيفة والحدود |
 |---|---|
-| GET /api/health | فحص استجابة المسار؛ لا يثبت سلامة Supabase أو جاهزية المنصة. |
+| GET /api/health | فحص استجابة الخادم، مع خيار `?check=db` لإرجاع مؤشرات جاهزية غير حساسة (`supabaseClientConfigured`، `supabaseServerConfigured`، عزل الأسرار، وتوفر القاعدة والإعدادات والمشرف والبنوك). |
 | GET/POST /api/cron/expire-bookings | يتطلب Bearer CRON_SECRET؛ ينفذ انتهاء الحجوزات المعلقة وإكمال الحجوزات المعادة وفق قواعد قاعدة البيانات. المسار يغير البيانات، ووجوده لا يثبت جدولة Cron الحية. |
+| POST /api/bookings/create | ينشئ الحجز خادمياً عبر `create_booking` (`service_role`) بعد التحقق من المدخلات وOrigin/Rate Limit ويصدر `customer_access_token`. |
+| POST /api/bookings/lookup | يسترجع حجوزات العميل عبر الهاتف أو `customer_access_token` باستخدام `service_role` فقط دون كشف الـRPCs للمتصفح. |
+| POST /api/bookings/cancel-draft | يلغي مسودة `pending_payment` بملكية العميل عبر `cancel_pending_booking` وينظف ملفات الوصولات غير المثبتة. |
+| POST /api/bookings/refund | يقدم طلب استرداد كامل عبر `request_full_refund` مع التحقق الخادمي من الملكية وRate Limit. |
+| POST /api/bookings/review | يسجل تقييم العميل عبر `submit_booking_review` بعد التحقق من الملكية والحالة. |
+| POST /api/bookings/complaint | يرسل شكوى الحجز عبر `submit_booking_complaint` خادمياً. |
 | POST /api/bookings/receipt-upload | يتحقق من Bearer customer_access_token وملكية الحجز وحالته، ثم يصدر رابط رفع موقّعاً إلى حاوية payment-receipts الخاصة. لا يعتمد الدفع ولا يثبت وصول التحويل. |
 | POST /api/bookings/receipt-submit | يعيد التحقق من الملكية وCSRF/Origin والمدخلات، ثم يستدعي submit_payment_receipt_atomic عبر service_role. PostgreSQL يتحقق من الرمز والحالة والمهلة ووجود الملف ويثبت النتيجة ومفتاح Idempotency في معاملة واحدة. |
-| POST /api/bookings/voucher | يتحقق من Rate Limiting وCSRF/Origin، ثم من رمز الحجز مع ملكية العميل (Bearer customer_access_token أو customerPhone) عبر get_booking_voucher_for_customer_v1؛ يصدر بيانات بطاقة الحجز للحالات المؤكدة مالياً وما بعدها (payment_verified حتى completed) مع qr_token موقّع بـ HMAC-SHA256. |
+| POST /api/bookings/voucher | يتحقق من Rate Limiting وCSRF/Origin، ثم من رمز الحجز مع ملكية العميل (Bearer customer_access_token أو customerPhone) عبر get_booking_voucher_for_customer_v1؛ يصدر بيانات بطاقة الحجز للحالات المؤكدة مالياً وما بعدها (payment_verified حتى completed) مع qr_token موقّع بـ HMAC-SHA256 عبر `VOUCHER_SIGNING_SECRET`. |
 
-**رفع الوصل:** يقبل JPEG/JPG وPNG وPDF بحد أقصى 5 MB، ويطبق حد الطلبات الموثق في المعالج. الترحيلان 0020 و0021 يفرضان بيانات التحويل والإرسال الذري المرتبط بملكية الحجز. المطابقة البنكية تظل يدوية؛ راجع [07](./07_FINANCIAL_POLICY.md).
+**رفع الوصل:** يقبل JPEG/JPG وPNG وPDF بحد أقصى 5 MB، ويطبق حد الطلبات الموثق في المعالج. الترحيلات 0020 و0021 و0026 تفرض بيانات التحويل والإرسال الذري وحصر الاستدعاء في الخادم. المطابقة البنكية تظل يدوية؛ راجع [07](./07_FINANCIAL_POLICY.md).
 
 ## 5. مسارات الوكالة
 
@@ -101,7 +107,7 @@ flowchart LR
 
 | المثبت بالمصدر | ما يحتاج دليلاً مستقلاً |
 |---|---|
-| ملفات المسارات الـ16 ومعالجاتها | نشرها وعملها في Production. |
+| ملفات المسارات الـ22 ومعالجاتها | نشرها وعملها في Production. |
 | منطق الجلسات وCSRF وRate Limiting | ضبط أسرار البيئة وسلوكها الحي. |
 | إصدار روابط Storage الموقعة | إعداد الحاوية وسياساتها الفعلية. |
 | معالج Cron | وجود الجدولة وتشغيلها وسجلاتها. |
@@ -121,9 +127,10 @@ flowchart LR
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| 2.7 | 2026-12-15 | توثيق نقل عمليات العميل الـ6 للخادم (`create`, `lookup`, `cancel-draft`, `refund`, `review`, `complaint`) وفحص الجاهزية `?check=db` وعزل `VOUCHER_SIGNING_SECRET` وتحديث الإجمالي إلى 22 ملف مسار. |
 | 2.6 | 2026-12-13 | إضافة POST /api/bookings/voucher وتوثيق إجراءات الوكالة request_logo_upload وset_logo وverify_voucher، وتحديث إجمالي المسارات إلى 16 ملفاً. |
 | 2.5 | 2026-12-10 | إضافة receipt-submit وتوثيق الإرسال الذري والتحقق من الملكية في قاعدة البيانات. |
 | 2.4 | 2026-12-10 | اختصار الشرح، وإعادة بناء الجرد على ملفات api/ الفعلية وعددها 14، وفصل مسؤوليات المسارات عن حدود إثبات Production. |
 | 2.3 | 2026-12-10 | توثيق عقود المسارات وبيانات التحويل والحماية المشتركة. |
 
-**حالة المرجع:** APPROVED WITH RECONCILIATION NOTES — v2.6. Source/local verification only for migrations 0021–0023 until production rollout is independently verified. الجرد مطابق لمصدر المسارات؛ لا يمثل اختباراً حياً شاملاً لكل endpoint.
+**حالة المرجع:** APPROVED WITH RECONCILIATION NOTES — v2.7. Source/local verification only for migrations 0021–0026 until target Supabase deployment is independently verified. الجرد مطابق لمصدر المسارات؛ لا يمثل اختباراً حياً شاملاً لكل endpoint.
