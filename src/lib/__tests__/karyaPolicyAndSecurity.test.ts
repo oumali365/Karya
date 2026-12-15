@@ -493,12 +493,26 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
       expect(content).not.toMatch(/from\s+['"][^'"]+\.js['"]/);
     }
 
-    const myBookings = fs.readFileSync(
+    const bookingHandlersSrc = fs.readFileSync(
+      path.join(rootDir, 'src/server/bookingHandlers.ts'),
+      'utf8',
+    );
+    expect(bookingHandlersSrc).toContain('p_customer_phone:');
+    expect(bookingHandlersSrc).not.toContain('p_reporter_phone');
+
+    const bookingModalSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/BookingModal.tsx'),
+      'utf8',
+    );
+    const myBookingsSrc = fs.readFileSync(
       path.join(rootDir, 'src/components/MyBookingsView.tsx'),
       'utf8',
     );
-    expect(myBookings).toContain('p_customer_phone:');
-    expect(myBookings).not.toContain('p_reporter_phone');
+    for (const src of [bookingModalSrc, myBookingsSrc]) {
+      expect(src).not.toMatch(
+        /supabase\.rpc\(\s*['"](create_booking|cancel_pending_booking|submit_payment_receipt|request_full_refund|submit_booking_review|submit_booking_complaint|get_customer_bookings_by_token|get_customer_booking_by_phone)['"]/,
+      );
+    }
 
     const m0007 = fs.readFileSync(
       path.join(rootDir, 'supabase/migrations/0007_financial_hardening.sql'),

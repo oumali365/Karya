@@ -107,7 +107,8 @@ FROM information_schema.table_privileges
 WHERE table_schema = 'public'
   AND table_name = 'platform_admins'
   AND grantee IN ('PUBLIC', 'anon', 'authenticated');
--- النتيجة المتوقعة: صفوف SELECT فقط إن وجدت، أو استخدام column_privileges؛ صفر INSERT/UPDATE/DELETE.
+-- 3. التحقق عبر نقطة الصحة غير الحساسة (بدون كشف بريد أو أعداد)
+-- GET /api/health?check=db -> يتحقق من databaseReachable=true و platformSettingsPresent=true و hasPlatformAdmin=true
 ```
 
 ---
@@ -118,8 +119,10 @@ WHERE table_schema = 'public'
 - `SUPABASE_URL` و `SUPABASE_SERVICE_ROLE_KEY`: إلزاميان لتحقق الخادم من JWT المسؤول عبر `getUser()` وقراءة `platform_admins` وتشغيل لوحة الإدارة.
 - `VITE_SUPABASE_URL` و `VITE_SUPABASE_ANON_KEY`: إلزاميان لتسجيل الدخول في المتصفح عبر Supabase Auth.
 - `ADMIN_SESSION_SECRET` و `RATE_LIMIT_SECRET`: سرّان عشوائيان مستقلان بطول **32 محرفاً على الأقل** لكل منهما (إلزاميان في بيئة الإنتاج).
+- `VOUCHER_SIGNING_SECRET`: سر مستقل بطول **32 محرفاً على الأقل** لتوقيع رموز QR لبطاقات الحجز وعزلها عن سر جلسات الإدارة.
+- `CRON_SECRET`: سر لمصادقة نقطة `/api/cron/expire-bookings` عند استخدام Vercel Cron أو مجدول خارجي.
 - `ADMIN_PIN` *(اختياري عند الاقتصار على Supabase Auth، أو مطلوب كمسار دخول سريع بالرمز السري)*.
-- **الترحيل الأمامي الجديد للجلسات:** لتفعيل الإبطال الفوري الدائم لرموز جلسة `PIN` عبر جميع مثيلات الخادم (Serverless Instances)، يوجد في المستودع الترحيل المستقل `supabase/migrations/0012_admin_sessions.sql` (ضمن السلسلة `0001–0023`). تظل حالة تطبيق `0012–0023` غير متحققة مستقلاً في الإنتاج (**`UNVERIFIED`** بعد أن اقتصر الفحص المستقل بتاريخ `2026-12-08` على `0001–0011`، ثم فحص سجل `0001–0020` بتاريخ `2026-12-10` دون `0021–0023`)؛ لذا افحص جدول `supabase_migrations.schema_migrations` قراءةً فقط أولاً ولا تعِد تطبيق أي ترحيل مسجل بالفعل.
+- **حالة سلسلة الترحيلات عند ربط قاعدة بيانات Supabase جديدة:** السلسلة المصدرية الكاملة في `supabase/migrations/` تغطي `0001–0026` (بما فيها `0012_admin_sessions.sql` وتصحيحات `0020–0026`) متبوعة بالبذور المرجعية الآمنة `supabase/seed.sql` (دون `seed.dev.sql` الوهمية في الإنتاج). على أي قاعدة قائمة، افحص `supabase_migrations.schema_migrations` قراءةً فقط أولاً، وعلى القاعدة الجديدة شغّل `0001–0026` بالترتيب ثم `seed.sql`.
 
 ---
 

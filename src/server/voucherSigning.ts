@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { getSessionSecret, timingSafeHexEqual } from './security.ts';
+import { getVoucherSigningSecret, timingSafeHexEqual } from './security.ts';
 import { VOUCHER_TOKEN_PREFIX, parseBookingVoucherQrToken } from '../lib/bookingVoucher.ts';
 
 function computeBookingVoucherHmac(
@@ -9,7 +9,7 @@ function computeBookingVoucherHmac(
 ): string {
   const canonical = `karya-voucher-v1:${bookingId.trim().toLowerCase()}:${bookingCode.trim().toUpperCase()}:${agencyId.trim().toLowerCase()}`;
   return crypto
-    .createHmac('sha256', getSessionSecret())
+    .createHmac('sha256', getVoucherSigningSecret())
     .update(canonical, 'utf8')
     .digest('hex');
 }

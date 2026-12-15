@@ -237,6 +237,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const isCancellingRef = useRef(false);
   const pendingCloseRef = useRef(false);
   const createdBookingRef = useRef<CreatedBooking | null>(null);
+  const draftAccessTokensRef = useRef<Map<string, string>>(new Map());
   const submittedSuccessRef = useRef(submittedSuccess);
   submittedSuccessRef.current = submittedSuccess;
 
@@ -244,49 +245,83 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     createdBookingRef.current = createdBooking;
   }, [createdBooking]);
 
+  const formatBookingApiError = (status: number, rawServerError?: string): string => {
+    const cleanServerError =
+      typeof rawServerError === 'string' &&
+      rawServerError.trim().length > 0 &&
+      !/token|hash|postgres|supabase|service_role|sql|stack|receipts\//i.test(rawServerError)
+        ? rawServerError.trim()
+        : '';
+
+    if (status === 401) {
+      return 'انتهت صلاحية جلسة التحقق أو تعذر تأكيدها. يرجى تحديث الصفحة والمحاولة مرة أخرى.';
+    }
+    if (status === 403) {
+      return 'تعذر التحقق من صلاحية الطلب أو ملكية الحجز. يرجى إتمام العملية من النافذة الرسمية.';
+    }
+    if (status === 409) {
+      return (
+        cleanServerError ||
+        'لا يمكن إتمام العملية في حالة الحجز الحالية أو بعد انتهاء المهلة.'
+      );
+    }
+    if (status === 429) {
+      return (
+        cleanServerError ||
+        'محاولات كثيرة متتالية. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.'
+      );
+    }
+    if (status === 503) {
+      return 'الخدمة غير متاحة مؤقتاً أو تعذر تأكيد نتيجة التسجيل. يرجى التحقق من حالة حجزك قبل إعادة المحاولة.';
+    }
+    return cleanServerError || 'تعذر إرسال طلب الحجز، يرجى التحقق من الاتصال والمحاولة مرة أخرى.';
+  };
+
   const cancelPendingBookingSafely = async (bookingId: string, bookingCode: string): Promise<boolean> => {
     if (isCancellingRef.current) return false;
     isCancellingRef.current = true;
     try {
-      const { data: checkData, error: checkError } = await supabase
-        .from('bookings')
-        .select('status')
-        .eq('id', bookingId)
-        .single();
+      const accessToken =
+        draftAccessTokensRef.current.get(bookingId) ||
+        (createdBookingRef.current?.booking_id === bookingId
+          ? createdBookingRef.current.customer_access_token
+          : undefined);
 
-      if (checkError || !checkData || checkData.status !== 'pending_payment') {
-        isCancellingRef.current = false;
+      if (!accessToken) {
         return false;
       }
 
-      const { data, error } = await supabase.rpc('cancel_pending_booking', {
-        p_booking_id: bookingId,
-        p_booking_code: bookingCode,
+      const res = await fetch('/api/bookings/cancel-draft', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          bookingId,
+          bookingCode,
+        }),
       });
 
-      if (error) {
-        throw new Error(error.message || 'فشل إلغاء الحجز المعلق.');
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        cancelled?: boolean;
+        error?: string;
+      };
+
+      if (res.ok && payload.ok && payload.cancelled === true) {
+        draftAccessTokensRef.current.delete(bookingId);
+        return true;
       }
 
-      if (data === false) {
-        const { data: recheckData } = await supabase
-          .from('bookings')
-          .select('status')
-          .eq('id', bookingId)
-          .single();
-        if (recheckData && recheckData.status !== 'pending_payment') {
-          isCancellingRef.current = false;
-          return false;
-        }
-        isCancellingRef.current = false;
+      if (res.status === 409) {
         return false;
       }
 
+      throw new Error(formatBookingApiError(res.status, payload.error || 'فشل إلغاء الحجز المعلق.'));
+    } finally {
       isCancellingRef.current = false;
-      return true;
-    } catch (err) {
-      isCancellingRef.current = false;
-      throw err;
     }
   };
 
@@ -486,6 +521,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     if (receiptPreviewUrl && receiptPreviewUrl !== previewUrl) {
       URL.revokeObjectURL(receiptPreviewUrl);
     }
+    if (receiptUploadRef.current?.path) {
+      previousUncommittedPathRef.current = receiptUploadRef.current.path;
+    }
     setReceiptFile(file);
     setReceiptPreviewUrl(previewUrl);
     receiptUploadRef.current = null;
@@ -605,45 +643,55 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         draftKeyRef.current = crypto.randomUUID();
         receiptKeyRef.current = crypto.randomUUID();
         receiptUploadRef.current = null;
+        previousUncommittedPathRef.current = null;
+        createdBookingRef.current = null;
         setCreatedBooking(null);
         setDraftSignature(null);
       }
 
       // Create draft booking if not already created for current signature
       if (!activeBooking) {
-        const rpcResult = await supabase.rpc('create_booking', {
-          p_agency_car_id: car.id,
-          p_customer_name: customerName.trim(),
-          p_customer_cin: customerCin.trim().toUpperCase(),
-          p_customer_phone: customerPhone.trim(),
-          p_days: days,
-          p_delivery_at: deliveryDateObj.toISOString(),
-          p_platform_bank_id: selectedBank.id,
-          p_delivery_notes: packedNotes,
-          p_customer_license_number: customerLicenseNumber.trim().toUpperCase(),
-          p_customer_license_issue_date: customerLicenseIssueDate,
-          p_pickup_location: resolvedPickupLocation,
-          p_idempotency_key: draftKeyRef.current,
+        const createRes = await fetch('/api/bookings/create', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({
+            agencyCarId: car.id,
+            customerName: customerName.trim(),
+            customerCin: customerCin.trim().toUpperCase(),
+            customerPhone: customerPhone.trim(),
+            days,
+            deliveryAt: deliveryDateObj.toISOString(),
+            platformBankId: selectedBank.id,
+            deliveryNotes: packedNotes,
+            customerLicenseNumber: customerLicenseNumber.trim().toUpperCase(),
+            customerLicenseIssueDate,
+            pickupLocation: resolvedPickupLocation,
+            idempotencyKey: draftKeyRef.current,
+          }),
         });
 
-        if (rpcResult.error) {
-          const msg = rpcResult.error.message || '';
-          if (msg.includes('CAR_NOT_AVAILABLE')) {
-            throw new Error(
-              'عذراً، تم حجز هذه السيارة للتو في نفس التوقيت. يرجى اختيار سيارة أخرى أو تغيير موعد الاستلام.',
-            );
-          }
-          throw new Error(msg);
+        const createPayload = (await createRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          booking?: Record<string, any>;
+          error?: string;
+        };
+
+        if (!createRes.ok || !createPayload.ok || !createPayload.booking) {
+          throw new Error(
+            formatBookingApiError(
+              createRes.status,
+              createPayload.error || 'تعذر إنشاء طلب الحجز، يرجى المحاولة مرة أخرى.',
+            ),
+          );
         }
 
-        if (!rpcResult.data || !rpcResult.data[0]) {
-          throw new Error('تعذر إنشاء طلب الحجز، يرجى المحاولة مرة أخرى.');
-        }
-
-        const row = rpcResult.data[0];
+        const row = createPayload.booking;
         activeBooking = {
-          booking_id: row.booking_id,
-          booking_code: row.booking_code,
+          booking_id: String(row.booking_id),
+          booking_code: String(row.booking_code),
           car_label: `${car.brand} ${car.model}`,
           car_image: car.primary_image_url,
           agency_id: car.agency_id,
@@ -670,6 +718,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             : undefined,
         };
 
+        if (activeBooking.customer_access_token) {
+          draftAccessTokensRef.current.set(
+            activeBooking.booking_id,
+            activeBooking.customer_access_token,
+          );
+        }
+        createdBookingRef.current = activeBooking;
         setCreatedBooking(activeBooking);
         setDraftSignature(currentBookingSignature);
 
@@ -678,7 +733,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             booking: activeBooking,
             submittedSuccess,
             cancelDraft: cancelPendingBookingSafely,
-            onDraftCancelled: () => setCreatedBooking(null),
+            onDraftCancelled: () => {
+              createdBookingRef.current = null;
+              setCreatedBooking(null);
+            },
             onClose: () => {
               pendingCloseRef.current = false;
               onClose();
@@ -757,38 +815,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const draftKeyRef = useRef<string>(crypto.randomUUID());
   const receiptKeyRef = useRef<string>(crypto.randomUUID());
   const receiptUploadRef = useRef<{ fingerprint: string; path: string } | null>(null);
+  const previousUncommittedPathRef = useRef<string | null>(null);
 
-  const formatReceiptApiError = (status: number, rawServerError?: string): string => {
-    const cleanServerError =
-      typeof rawServerError === 'string' &&
-      rawServerError.trim().length > 0 &&
-      !/token|hash|postgres|supabase|service_role|sql|stack|receipts\//i.test(rawServerError)
-        ? rawServerError.trim()
-        : '';
-
-    if (status === 401) {
-      return 'انتهت صلاحية جلسة التحقق أو تعذر تأكيدها. يرجى تحديث الصفحة والمحاولة مرة أخرى.';
-    }
-    if (status === 403) {
-      return 'تعذر التحقق من صلاحية الطلب أو ملكية الحجز. يرجى إتمام العملية من النافذة الرسمية.';
-    }
-    if (status === 409) {
-      return (
-        cleanServerError ||
-        'لا يمكن إتمام العملية في حالة الحجز الحالية أو بعد انتهاء المهلة.'
-      );
-    }
-    if (status === 429) {
-      return (
-        cleanServerError ||
-        'محاولات كثيرة متتالية. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.'
-      );
-    }
-    if (status === 503) {
-      return 'الخدمة غير متاحة مؤقتاً أو تعذر تأكيد نتيجة التسجيل. يرجى التحقق من حالة حجزك قبل إعادة المحاولة.';
-    }
-    return cleanServerError || 'تعذر إرسال طلب الحجز، يرجى التحقق من الاتصال والمحاولة مرة أخرى.';
-  };
+  const formatReceiptApiError = formatBookingApiError;
 
   // Step 3 final submission: request signed upload URL -> upload receipt -> submit receipt via server API
   const handleFinalSubmitBooking = async () => {
@@ -839,6 +868,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       });
 
       if (receiptUploadRef.current && receiptUploadRef.current.fingerprint !== receiptFingerprint) {
+        previousUncommittedPathRef.current = receiptUploadRef.current.path;
         receiptUploadRef.current = null;
         receiptKeyRef.current = crypto.randomUUID();
       }
@@ -849,6 +879,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
             Authorization: `Bearer ${accessToken}`,
           },
           body: JSON.stringify({
@@ -856,6 +887,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             bookingCode: createdBooking.booking_code,
             contentType: receiptFile.type || 'image/jpeg',
             fileSize: receiptFile.size,
+            ...(previousUncommittedPathRef.current
+              ? { previousPath: previousUncommittedPathRef.current }
+              : {}),
           }),
         });
 
@@ -869,6 +903,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         if (!uploadMetaRes.ok || !uploadMeta.ok || !uploadMeta.path || !uploadMeta.token) {
           throw new Error(formatReceiptApiError(uploadMetaRes.status, uploadMeta.error));
         }
+
+        previousUncommittedPathRef.current = null;
 
         const { error: uploadErr } = await supabase.storage
           .from('payment-receipts')
@@ -887,6 +923,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({
@@ -917,6 +954,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         receipt_url: receiptPath,
       };
 
+      createdBookingRef.current = finalBooking;
+      submittedSuccessRef.current = true;
+      previousUncommittedPathRef.current = null;
+      draftAccessTokensRef.current.delete(finalBooking.booking_id);
       setCreatedBooking(finalBooking);
       setSubmittedSuccess(true);
       onBookingCompleted(finalBooking);
@@ -965,7 +1006,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       booking: createdBookingRef.current,
       submittedSuccess,
       cancelDraft: cancelPendingBookingSafely,
-      onDraftCancelled: () => setCreatedBooking(null),
+      onDraftCancelled: () => {
+        createdBookingRef.current = null;
+        setCreatedBooking(null);
+      },
       onClose,
     });
 

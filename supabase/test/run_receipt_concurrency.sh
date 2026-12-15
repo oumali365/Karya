@@ -35,11 +35,28 @@ DECLARE
   v_no INTEGER;
   v_path TEXT;
 BEGIN
-  SELECT id INTO STRICT v_bank
+  SELECT id INTO v_bank
     FROM public.platform_banks
    WHERE is_active = true
    ORDER BY sort_order, code
    LIMIT 1;
+
+  IF v_bank IS NULL THEN
+    INSERT INTO public.platform_banks (
+      code, short_name, display_name_ar, account_holder_name, rib, is_active, sort_order
+    )
+    VALUES (
+      'CONCURRENCY_TEST_BANK',
+      'TEST BANK',
+      'بنك اختبار التزامن',
+      'Karya Concurrency Test',
+      '000 000 0000000000000000 01',
+      true,
+      99
+    )
+    ON CONFLICT (code) DO UPDATE SET is_active = true
+    RETURNING id INTO v_bank;
+  END IF;
 
   INSERT INTO public.agencies (name, phone, city, verification_status, restriction_level)
   VALUES ('Karya receipt concurrency test agency', '0698000001', 'Fes', 'verified', 'none')

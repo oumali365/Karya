@@ -8,6 +8,8 @@
 -- for vehicle odometer, fuel level, pre-existing damages, and inspection checklists.
 -- ============================================================================
 
+BEGIN;
+
 -- 1. Upgrade Customer Voucher RPC to include delivery_checklist and return_checklist
 CREATE OR REPLACE FUNCTION public.get_booking_voucher_for_customer_v1(
     p_booking_code TEXT,
@@ -16,6 +18,7 @@ CREATE OR REPLACE FUNCTION public.get_booking_voucher_for_customer_v1(
 )
 RETURNS JSONB
 LANGUAGE plpgsql
+STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog, public, extensions
 AS $$
@@ -30,6 +33,10 @@ DECLARE
 BEGIN
     IF v_clean_code = '' THEN
         RAISE EXCEPTION 'رمز الحجز مطلوب لعرض بطاقة الحجز الموثّقة.';
+    END IF;
+
+    IF v_clean_hash = '' AND LENGTH(v_clean_phone) < 8 THEN
+        RAISE EXCEPTION 'تعذر التحقق من ملكية الحجز. يرجى استخدام رابط الحجز أو رقم الهاتف.';
     END IF;
 
     SELECT
@@ -57,7 +64,7 @@ BEGIN
         b.agency_id,
         a.name AS agency_name,
         a.logo_url AS agency_logo_url,
-        a.is_verified AS agency_verified,
+        (a.verification_status = 'verified') AS agency_verified,
         COALESCE(a.is_trusted_badge, false) AS agency_trusted_badge,
         COALESCE(c.city, a.city, 'Casablanca') AS agency_city,
         COALESCE(NULLIF(TRIM(COALESCE(c.brand, '') || ' ' || COALESCE(c.model, '')), ''), 'سيارة مكراة') AS car_label,
@@ -282,3 +289,5 @@ REVOKE ALL ON FUNCTION public.agency_verify_booking_voucher_v1(UUID, TEXT, TEXT,
 FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.agency_verify_booking_voucher_v1(UUID, TEXT, TEXT, UUID)
 TO service_role;
+
+COMMIT;

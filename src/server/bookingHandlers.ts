@@ -11,6 +11,7 @@ import {
   extractBearerToken,
   hashCustomerAccessToken,
   isValidCustomerAccessTokenFormat,
+  normalizePhoneForRateLimit,
   sanitizeDatabaseErrorMessage,
   timingSafeHexEqual,
   verifyCsrfProtection,
@@ -262,6 +263,14 @@ export async function handleReceiptUploadUrl(req: ApiRequest, res: ApiResponse) 
     });
   }
 
+  const rawPreviousPath =
+    typeof (body as { previousPath?: unknown }).previousPath === 'string'
+      ? (body as { previousPath: string }).previousPath.trim()
+      : '';
+  if (rawPreviousPath && isValidReceiptPathForBooking(rawPreviousPath, bookingCode)) {
+    await removeSpecificUncommittedReceipt(supabase, rawPreviousPath);
+  }
+
   const objectPath = `receipts/${bookingCode}/${crypto.randomUUID()}.${ext}`;
   const { data: signed, error: signErr } = await supabase.storage
     .from('payment-receipts')
@@ -282,6 +291,54 @@ export async function handleReceiptUploadUrl(req: ApiRequest, res: ApiResponse) 
     signedUrl: signed.signedUrl,
     correlationId,
   });
+}
+
+async function removeSpecificUncommittedReceipt(
+  supabase: NonNullable<ReturnType<typeof getSupabaseServiceClient>>,
+  objectPath: string,
+): Promise<void> {
+  try {
+    const bucket = supabase.storage?.from?.('payment-receipts') as
+      | { remove?: (paths: string[]) => Promise<unknown> }
+      | undefined;
+    if (typeof bucket?.remove === 'function') {
+      await bucket.remove([objectPath]);
+    }
+  } catch {
+    // Non-blocking storage cleanup
+  }
+}
+
+async function cleanupUncommittedReceiptsForDraft(
+  supabase: NonNullable<ReturnType<typeof getSupabaseServiceClient>>,
+  bookingCode: string,
+): Promise<void> {
+  try {
+    const bucket = supabase.storage?.from?.('payment-receipts') as
+      | {
+          list?: (
+            path?: string,
+            options?: { limit?: number },
+          ) => Promise<{ data?: Array<{ name?: string }> | null }>;
+          remove?: (paths: string[]) => Promise<unknown>;
+        }
+      | undefined;
+    if (typeof bucket?.list !== 'function' || typeof bucket?.remove !== 'function') {
+      return;
+    }
+    const prefix = `receipts/${bookingCode}`;
+    const listed = await bucket.list(prefix, { limit: 25 });
+    const names = Array.isArray(listed?.data)
+      ? listed.data
+          .map((item) => (typeof item?.name === 'string' ? item.name.trim() : ''))
+          .filter((name) => name.length > 0 && !name.includes('..') && !name.includes('/'))
+      : [];
+    if (names.length > 0) {
+      await bucket.remove(names.map((name) => `${prefix}/${name}`));
+    }
+  } catch {
+    // Non-blocking storage cleanup
+  }
 }
 
 export async function handleReceiptSubmit(
@@ -663,4 +720,972 @@ export async function handleBookingVoucher(
     });
   }
 }
+
+export async function handleCancelDraft(
+  req: ApiRequest,
+  res: ApiResponse,
+) {
+  const correlationId = getCorrelationId(req, res);
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
+  }
+
+  const clientIp = getClientIp(req);
+  const rl = await checkRateLimit(`cancel-draft:${clientIp}`, 25, 10 * 60 * 1000);
+  if (rl.unavailable) {
+    return res.status(503).json({
+      ok: false,
+      error: 'الخدمة غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+      correlationId,
+    });
+  }
+  if (!rl.allowed) {
+    return res.status(429).json({
+      ok: false,
+      error: `محاولات كثيرة متتالية. يرجى الانتظار ${rl.retryAfterSec} ثانية.`,
+      correlationId,
+    });
+  }
+
+  if (!verifyStrictBookingCsrf(req)) {
+    return res.status(403).json({
+      ok: false,
+      error: 'طلب غير موثق المصدر.',
+      correlationId,
+    });
+  }
+
+  const accessToken = extractBearerToken(req);
+  if (!isValidCustomerAccessTokenFormat(accessToken)) {
+    return res.status(401).json({
+      ok: false,
+      error: 'تعذر التحقق من صلاحية الوصول إلى مسودة الحجز.',
+      correlationId,
+    });
+  }
+
+  const body = parseJsonBody<{
+    bookingId?: unknown;
+    bookingCode?: unknown;
+  }>(req);
+
+  const bookingId = typeof body.bookingId === 'string' ? body.bookingId.trim() : '';
+  const bookingCode =
+    typeof body.bookingCode === 'string' ? body.bookingCode.trim().toUpperCase() : '';
+
+  if (!UUID_RE.test(bookingId) || !BOOKING_CODE_RE.test(bookingCode)) {
+    return res.status(400).json({
+      ok: false,
+      error: 'بيانات مسودة الحجز غير صالحة.',
+      correlationId,
+    });
+  }
+
+  const supabase = getSupabaseServiceClient();
+  if (!supabase) {
+    return res.status(503).json({
+      ok: false,
+      notConfigured: true,
+      error: 'متغيرات الخادم SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY غير مضبوطة بعد.',
+      correlationId,
+    });
+  }
+
+  try {
+    const { data: booking, error: fetchErr } = await supabase
+      .from('bookings')
+      .select('id, booking_code, status, receipt_url, customer_access_token_hash')
+      .eq('id', bookingId)
+      .maybeSingle();
+
+    if (fetchErr) {
+      return res.status(500).json({
+        ok: false,
+        error: 'تعذر التحقق من بيانات مسودة الحجز حالياً.',
+        correlationId,
+      });
+    }
+
+    const providedHashHex = hashCustomerAccessToken(accessToken);
+    const dbCode =
+      typeof booking?.booking_code === 'string' ? booking.booking_code.trim().toUpperCase() : '';
+    const storedHashHex =
+      typeof booking?.customer_access_token_hash === 'string'
+        ? booking.customer_access_token_hash.trim().toLowerCase()
+        : '';
+
+    if (
+      !booking ||
+      dbCode !== bookingCode ||
+      !storedHashHex ||
+      !timingSafeHexEqual(providedHashHex, storedHashHex)
+    ) {
+      return res.status(403).json({
+        ok: false,
+        error: 'تعذر التحقق من ملكية الحجز أو أن الحجز غير متاح.',
+        correlationId,
+      });
+    }
+
+    const hasCommittedReceipt =
+      typeof booking.receipt_url === 'string' && booking.receipt_url.trim().length > 0;
+
+    if (booking.status === 'cancelled') {
+      if (!hasCommittedReceipt) {
+        await cleanupUncommittedReceiptsForDraft(supabase, dbCode);
+      }
+      return res.json({
+        ok: true,
+        cancelled: true,
+        alreadyCancelled: true,
+        bookingId,
+        bookingCode: dbCode,
+        correlationId,
+      });
+    }
+
+    if (booking.status !== 'pending_payment') {
+      return res.status(409).json({
+        ok: false,
+        cancelled: false,
+        error: 'لا يمكن إلغاء هذه المسودة لأن حالة الحجز قد تغيرت.',
+        correlationId,
+      });
+    }
+
+    const { data: cancelled, error: cancelErr } = await supabase.rpc('cancel_pending_booking', {
+      p_booking_id: bookingId,
+      p_booking_code: dbCode,
+    });
+
+    if (cancelErr) {
+      return res.status(500).json({
+        ok: false,
+        cancelled: false,
+        error: sanitizeDatabaseErrorMessage(cancelErr.message, 'تعذر إلغاء مسودة الحجز حالياً.'),
+        correlationId,
+      });
+    }
+
+    if (cancelled === true) {
+      if (!hasCommittedReceipt) {
+        await cleanupUncommittedReceiptsForDraft(supabase, dbCode);
+      }
+      return res.json({
+        ok: true,
+        cancelled: true,
+        bookingId,
+        bookingCode: dbCode,
+        correlationId,
+      });
+    }
+
+    // Re-check status via service role in case an expiry/concurrent cancel just succeeded
+    const { data: recheck } = await supabase
+      .from('bookings')
+      .select('status')
+      .eq('id', bookingId)
+      .maybeSingle();
+
+    if (recheck?.status === 'cancelled') {
+      if (!hasCommittedReceipt) {
+        await cleanupUncommittedReceiptsForDraft(supabase, dbCode);
+      }
+      return res.json({
+        ok: true,
+        cancelled: true,
+        alreadyCancelled: true,
+        bookingId,
+        bookingCode: dbCode,
+        correlationId,
+      });
+    }
+
+    return res.status(409).json({
+      ok: false,
+      cancelled: false,
+      error: 'تعذر تأكيد إلغاء مسودة الحجز في حالتها الحالية.',
+      correlationId,
+    });
+  } catch {
+    return res.status(500).json({
+      ok: false,
+      cancelled: false,
+      error: 'تعذر إلغاء مسودة الحجز حالياً.',
+      correlationId,
+    });
+  }
+}
+
+interface VerifiedCustomerActionBooking {
+  id: string;
+  booking_code: string;
+  status: string;
+  customer_phone: string;
+}
+
+type CustomerActionAuthResult =
+  | { ok: true; booking: VerifiedCustomerActionBooking }
+  | { ok: false; status: 401 | 403 | 500; error: string };
+
+async function verifyCustomerActionOwnership(
+  supabase: NonNullable<ReturnType<typeof getSupabaseServiceClient>>,
+  bookingId: string,
+  bookingCode: string,
+  bearerToken: string | null,
+  rawCustomerPhone: string,
+): Promise<CustomerActionAuthResult> {
+  const hasValidToken = isValidCustomerAccessTokenFormat(bearerToken);
+  const normalizedInputPhone = normalizePhoneForRateLimit(rawCustomerPhone);
+  const hasValidPhone = normalizedInputPhone.length >= 8 && normalizedInputPhone.length <= 15;
+
+  if (!hasValidToken && !hasValidPhone) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'يرجى تأكيد رقم الهاتف المرتبط بالحجز أو رمز التتبع للمتابعة.',
+    };
+  }
+
+  const { data: booking, error: fetchErr } = await supabase
+    .from('bookings')
+    .select('id, booking_code, status, customer_phone, customer_access_token_hash')
+    .eq('id', bookingId)
+    .maybeSingle();
+
+  if (fetchErr) {
+    return {
+      ok: false,
+      status: 500,
+      error: 'تعذر التحقق من بيانات الحجز حالياً.',
+    };
+  }
+
+  const dbCode =
+    typeof booking?.booking_code === 'string' ? booking.booking_code.trim().toUpperCase() : '';
+  const dbPhone = typeof booking?.customer_phone === 'string' ? booking.customer_phone.trim() : '';
+  const storedHashHex =
+    typeof booking?.customer_access_token_hash === 'string'
+      ? booking.customer_access_token_hash.trim().toLowerCase()
+      : '';
+
+  if (!booking || dbCode !== bookingCode) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'تعذر التحقق من ملكية الحجز أو رقم الهاتف المرتبط به.',
+    };
+  }
+
+  const tokenMatches = Boolean(
+    hasValidToken &&
+      bearerToken &&
+      storedHashHex &&
+      timingSafeHexEqual(hashCustomerAccessToken(bearerToken), storedHashHex),
+  );
+
+  const normalizedDbPhone = normalizePhoneForRateLimit(dbPhone);
+  const phoneMatches = Boolean(
+    hasValidPhone &&
+      normalizedDbPhone.length >= 8 &&
+      normalizedInputPhone === normalizedDbPhone,
+  );
+
+  if (!tokenMatches && !phoneMatches) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'تعذر التحقق من ملكية الحجز أو رقم الهاتف المرتبط به.',
+    };
+  }
+
+  return {
+    ok: true,
+    booking: {
+      id: String(booking.id),
+      booking_code: dbCode,
+      status: String(booking.status),
+      customer_phone: dbPhone,
+    },
+  };
+}
+
+export async function handleCreateBooking(
+  req: ApiRequest,
+  res: ApiResponse,
+) {
+  const correlationId = getCorrelationId(req, res);
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
+  }
+
+  if (!verifyStrictBookingCsrf(req)) {
+    return res.status(403).json({
+      ok: false,
+      error: 'طلب غير موثق المصدر.',
+      correlationId,
+    });
+  }
+
+  const body = parseJsonBody<{
+    agencyCarId?: unknown;
+    customerName?: unknown;
+    customerCin?: unknown;
+    customerPhone?: unknown;
+    days?: unknown;
+    deliveryAt?: unknown;
+    platformBankId?: unknown;
+    deliveryNotes?: unknown;
+    customerLicenseNumber?: unknown;
+    customerLicenseIssueDate?: unknown;
+    pickupLocation?: unknown;
+    idempotencyKey?: unknown;
+  }>(req);
+
+  const agencyCarId = typeof body.agencyCarId === 'string' ? body.agencyCarId.trim() : '';
+  const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
+  const customerCin =
+    typeof body.customerCin === 'string' ? body.customerCin.trim().toUpperCase() : '';
+  const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+  const normalizedPhone = normalizePhoneForRateLimit(customerPhone);
+  const days = Number(body.days);
+  const deliveryAt = typeof body.deliveryAt === 'string' ? body.deliveryAt.trim() : '';
+  const platformBankId =
+    typeof body.platformBankId === 'string' ? body.platformBankId.trim() : '';
+  const deliveryNotes = typeof body.deliveryNotes === 'string' ? body.deliveryNotes.trim() : '';
+  const customerLicenseNumber =
+    typeof body.customerLicenseNumber === 'string'
+      ? body.customerLicenseNumber.trim().toUpperCase()
+      : '';
+  const customerLicenseIssueDate =
+    typeof body.customerLicenseIssueDate === 'string'
+      ? body.customerLicenseIssueDate.trim()
+      : '';
+  const pickupLocation =
+    typeof body.pickupLocation === 'string' ? body.pickupLocation.trim() : '';
+  const idempotencyKey =
+    typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+
+  const clientIp = getClientIp(req);
+  const rl = await checkRateLimit(`create-booking:${clientIp}`, 20, 10 * 60 * 1000);
+  if (rl.unavailable) {
+    return res.status(503).json({
+      ok: false,
+      error: 'الخدمة غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+      correlationId,
+    });
+  }
+  if (!rl.allowed) {
+    return res.status(429).json({
+      ok: false,
+      error: `محاولات كثيرة متتالية. يرجى الانتظار ${rl.retryAfterSec} ثانية.`,
+      correlationId,
+    });
+  }
+
+  if (normalizedPhone.length >= 8) {
+    const phoneRl = await checkRateLimit(
+      `create-booking-phone:phone:${normalizedPhone}`,
+      12,
+      10 * 60 * 1000,
+    );
+    if (phoneRl.unavailable) {
+      return res.status(503).json({
+        ok: false,
+        error: 'الخدمة غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+        correlationId,
+      });
+    }
+    if (!phoneRl.allowed) {
+      return res.status(429).json({
+        ok: false,
+        error: `محاولات حجز متكررة لهذا الرقم. يرجى الانتظار ${phoneRl.retryAfterSec} ثانية.`,
+        correlationId,
+      });
+    }
+  }
+
+  const parsedDeliveryMs = Date.parse(deliveryAt);
+  if (
+    !UUID_RE.test(agencyCarId) ||
+    !UUID_RE.test(platformBankId) ||
+    customerName.length < 2 ||
+    customerName.length > 120 ||
+    customerCin.length < 3 ||
+    customerCin.length > 40 ||
+    normalizedPhone.length < 8 ||
+    normalizedPhone.length > 15 ||
+    !Number.isInteger(days) ||
+    days < 3 ||
+    days > 90 ||
+    !Number.isFinite(parsedDeliveryMs) ||
+    customerLicenseNumber.length < 3 ||
+    customerLicenseNumber.length > 40 ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(customerLicenseIssueDate) ||
+    pickupLocation.length < 2 ||
+    pickupLocation.length > 200 ||
+    deliveryNotes.length > 500 ||
+    !IDEMPOTENCY_KEY_RE.test(idempotencyKey)
+  ) {
+    return res.status(400).json({
+      ok: false,
+      error: 'بيانات طلب الحجز غير صالحة أو غير مكتملة.',
+      correlationId,
+    });
+  }
+
+  const supabase = getSupabaseServiceClient();
+  if (!supabase) {
+    return res.status(503).json({
+      ok: false,
+      notConfigured: true,
+      error: 'متغيرات الخادم SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY غير مضبوطة بعد.',
+      correlationId,
+    });
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('create_booking', {
+      p_agency_car_id: agencyCarId,
+      p_customer_name: customerName,
+      p_customer_cin: customerCin,
+      p_customer_phone: customerPhone,
+      p_days: days,
+      p_delivery_at: new Date(parsedDeliveryMs).toISOString(),
+      p_platform_bank_id: platformBankId,
+      p_delivery_notes: deliveryNotes,
+      p_customer_license_number: customerLicenseNumber,
+      p_customer_license_issue_date: customerLicenseIssueDate,
+      p_pickup_location: pickupLocation,
+      p_idempotency_key: idempotencyKey,
+    });
+
+    if (error) {
+      const msg = error.message || '';
+      if (msg.includes('CAR_NOT_AVAILABLE')) {
+        return res.status(409).json({
+          ok: false,
+          error:
+            'عذراً، تم حجز هذه السيارة للتو في نفس التوقيت. يرجى اختيار سيارة أخرى أو تغيير موعد الاستلام.',
+          correlationId,
+        });
+      }
+      return res.status(400).json({
+        ok: false,
+        error: sanitizeDatabaseErrorMessage(msg, 'تعذر إنشاء مسودة الحجز حالياً.'),
+        correlationId,
+      });
+    }
+
+    const rows = Array.isArray(data) ? data : data ? [data] : [];
+    const row = rows[0];
+    if (!row || !row.booking_id) {
+      return res.status(500).json({
+        ok: false,
+        error: 'تعذر إنشاء مسودة الحجز، يرجى المحاولة مرة أخرى.',
+        correlationId,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      booking: row,
+      correlationId,
+    });
+  } catch {
+    return res.status(500).json({
+      ok: false,
+      error: 'تعذر إنشاء مسودة الحجز حالياً.',
+      correlationId,
+    });
+  }
+}
+
+export async function handleCustomerBookingLookup(
+  req: ApiRequest,
+  res: ApiResponse,
+) {
+  const correlationId = getCorrelationId(req, res);
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
+  }
+
+  const clientIp = getClientIp(req);
+  const rl = await checkRateLimit(`booking-lookup:${clientIp}`, 35, 10 * 60 * 1000);
+  if (rl.unavailable) {
+    return res.status(503).json({
+      ok: false,
+      error: 'الخدمة غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+      correlationId,
+    });
+  }
+  if (!rl.allowed) {
+    return res.status(429).json({
+      ok: false,
+      error: `محاولات بحث كثيرة متتالية. يرجى الانتظار ${rl.retryAfterSec} ثانية.`,
+      correlationId,
+    });
+  }
+
+  if (!verifyCsrfProtection(req)) {
+    return res.status(403).json({
+      ok: false,
+      error: 'طلب غير موثق المصدر.',
+      correlationId,
+    });
+  }
+
+  const body = parseJsonBody<{
+    mode?: unknown;
+    bookingCode?: unknown;
+    customerPhone?: unknown;
+  }>(req);
+
+  const bearerToken = extractBearerToken(req);
+  const mode = body.mode === 'token' ? 'token' : body.mode === 'phone' ? 'phone' : bearerToken ? 'token' : 'phone';
+
+  const supabase = getSupabaseServiceClient();
+  if (!supabase) {
+    return res.status(503).json({
+      ok: false,
+      notConfigured: true,
+      error: 'متغيرات الخادم SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY غير مضبوطة بعد.',
+      correlationId,
+    });
+  }
+
+  try {
+    if (mode === 'token') {
+      if (!bearerToken || bearerToken.length < 12 || bearerToken.length > 128) {
+        return res.status(401).json({
+          ok: false,
+          error: 'رمز التتبع غير صالح.',
+          correlationId,
+        });
+      }
+
+      const { data, error } = await supabase.rpc('get_customer_bookings_by_token', {
+        p_access_token: bearerToken,
+      });
+      if (error) {
+        return res.status(400).json({
+          ok: false,
+          error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تحميل بيانات الحجز.'),
+          correlationId,
+        });
+      }
+
+      return res.json({
+        ok: true,
+        bookings: Array.isArray(data) ? data : [],
+        correlationId,
+      });
+    }
+
+    const bookingCode =
+      typeof body.bookingCode === 'string' ? body.bookingCode.trim().toUpperCase() : '';
+    const customerPhone =
+      typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+    const phoneDigits = normalizePhoneForRateLimit(customerPhone);
+
+    if (!BOOKING_CODE_RE.test(bookingCode) || phoneDigits.length < 8 || phoneDigits.length > 15) {
+      return res.status(400).json({
+        ok: false,
+        error: 'أدخل رمز حجز ورقم هاتف صحيحين.',
+        correlationId,
+      });
+    }
+
+    const { data, error } = await supabase.rpc('get_customer_booking_by_phone', {
+      p_booking_code: bookingCode,
+      p_customer_phone: customerPhone,
+    });
+    if (error) {
+      return res.status(400).json({
+        ok: false,
+        error: sanitizeDatabaseErrorMessage(error.message, 'تعذر البحث عن الحجز حالياً.'),
+        correlationId,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      bookings: Array.isArray(data) ? data : [],
+      correlationId,
+    });
+  } catch {
+    return res.status(500).json({
+      ok: false,
+      error: 'تعذر البحث عن الحجز حالياً.',
+      correlationId,
+    });
+  }
+}
+
+export async function handleCustomerRefundRequest(
+  req: ApiRequest,
+  res: ApiResponse,
+) {
+  const correlationId = getCorrelationId(req, res);
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
+  }
+
+  const clientIp = getClientIp(req);
+  const rl = await checkRateLimit(`booking-refund:${clientIp}`, 12, 15 * 60 * 1000);
+  if (rl.unavailable) {
+    return res.status(503).json({
+      ok: false,
+      error: 'الخدمة غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+      correlationId,
+    });
+  }
+  if (!rl.allowed) {
+    return res.status(429).json({
+      ok: false,
+      error: `محاولات كثيرة متتالية. يرجى الانتظار ${rl.retryAfterSec} ثانية.`,
+      correlationId,
+    });
+  }
+
+  if (!verifyCsrfProtection(req)) {
+    return res.status(403).json({
+      ok: false,
+      error: 'طلب غير موثق المصدر.',
+      correlationId,
+    });
+  }
+
+  const body = parseJsonBody<{
+    bookingId?: unknown;
+    bookingCode?: unknown;
+    customerRib?: unknown;
+    reason?: unknown;
+    customerPhone?: unknown;
+  }>(req);
+
+  const bookingId = typeof body.bookingId === 'string' ? body.bookingId.trim() : '';
+  const bookingCode =
+    typeof body.bookingCode === 'string' ? body.bookingCode.trim().toUpperCase() : '';
+  const customerRib = typeof body.customerRib === 'string' ? body.customerRib.trim() : '';
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+
+  if (
+    !UUID_RE.test(bookingId) ||
+    !BOOKING_CODE_RE.test(bookingCode) ||
+    !customerRib ||
+    customerRib.length > 60 ||
+    !reason ||
+    reason.length > 500
+  ) {
+    return res.status(400).json({
+      ok: false,
+      error: 'بيانات طلب الاسترجاع غير صالحة أو غير مكتملة.',
+      correlationId,
+    });
+  }
+
+  const supabase = getSupabaseServiceClient();
+  if (!supabase) {
+    return res.status(503).json({
+      ok: false,
+      notConfigured: true,
+      error: 'متغيرات الخادم SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY غير مضبوطة بعد.',
+      correlationId,
+    });
+  }
+
+  try {
+    const auth = await verifyCustomerActionOwnership(
+      supabase,
+      bookingId,
+      bookingCode,
+      extractBearerToken(req),
+      customerPhone,
+    );
+    if (!auth.ok) {
+      return res.status(auth.status).json({
+        ok: false,
+        error: auth.error,
+        correlationId,
+      });
+    }
+
+    const { error } = await supabase.rpc('request_full_refund', {
+      p_booking_id: auth.booking.id,
+      p_booking_code: auth.booking.booking_code,
+      p_customer_rib: customerRib,
+      p_reason: reason,
+      p_customer_phone: auth.booking.customer_phone,
+    });
+
+    if (error) {
+      return res.status(400).json({
+        ok: false,
+        error: sanitizeDatabaseErrorMessage(error.message, 'تعذر تسجيل طلب الاسترجاع.'),
+        correlationId,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      bookingId: auth.booking.id,
+      bookingCode: auth.booking.booking_code,
+      status: 'refund_requested',
+      correlationId,
+    });
+  } catch {
+    return res.status(500).json({
+      ok: false,
+      error: 'تعذر تسجيل طلب الاسترجاع حالياً.',
+      correlationId,
+    });
+  }
+}
+
+export async function handleCustomerSubmitReview(
+  req: ApiRequest,
+  res: ApiResponse,
+) {
+  const correlationId = getCorrelationId(req, res);
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
+  }
+
+  const clientIp = getClientIp(req);
+  const rl = await checkRateLimit(`booking-review:${clientIp}`, 15, 15 * 60 * 1000);
+  if (rl.unavailable) {
+    return res.status(503).json({
+      ok: false,
+      error: 'الخدمة غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+      correlationId,
+    });
+  }
+  if (!rl.allowed) {
+    return res.status(429).json({
+      ok: false,
+      error: `محاولات كثيرة متتالية. يرجى الانتظار ${rl.retryAfterSec} ثانية.`,
+      correlationId,
+    });
+  }
+
+  if (!verifyCsrfProtection(req)) {
+    return res.status(403).json({
+      ok: false,
+      error: 'طلب غير موثق المصدر.',
+      correlationId,
+    });
+  }
+
+  const body = parseJsonBody<{
+    bookingId?: unknown;
+    bookingCode?: unknown;
+    customerPhone?: unknown;
+    rating?: unknown;
+    comment?: unknown;
+  }>(req);
+
+  const bookingId = typeof body.bookingId === 'string' ? body.bookingId.trim() : '';
+  const bookingCode =
+    typeof body.bookingCode === 'string' ? body.bookingCode.trim().toUpperCase() : '';
+  const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+  const rating = Number(body.rating);
+  const comment = typeof body.comment === 'string' ? body.comment.trim() : '';
+
+  if (
+    !UUID_RE.test(bookingId) ||
+    !BOOKING_CODE_RE.test(bookingCode) ||
+    !Number.isInteger(rating) ||
+    rating < 1 ||
+    rating > 5 ||
+    comment.length > 1000
+  ) {
+    return res.status(400).json({
+      ok: false,
+      error: 'بيانات التقييم غير صالحة.',
+      correlationId,
+    });
+  }
+
+  const supabase = getSupabaseServiceClient();
+  if (!supabase) {
+    return res.status(503).json({
+      ok: false,
+      notConfigured: true,
+      error: 'متغيرات الخادم SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY غير مضبوطة بعد.',
+      correlationId,
+    });
+  }
+
+  try {
+    const auth = await verifyCustomerActionOwnership(
+      supabase,
+      bookingId,
+      bookingCode,
+      extractBearerToken(req),
+      customerPhone,
+    );
+    if (!auth.ok) {
+      return res.status(auth.status).json({
+        ok: false,
+        error: auth.error,
+        correlationId,
+      });
+    }
+
+    const { error } = await supabase.rpc('submit_booking_review', {
+      p_booking_id: auth.booking.id,
+      p_booking_code: auth.booking.booking_code,
+      p_customer_phone: auth.booking.customer_phone,
+      p_rating: rating,
+      p_comment: comment || null,
+    });
+
+    if (error) {
+      return res.status(400).json({
+        ok: false,
+        error: sanitizeDatabaseErrorMessage(error.message, 'تعذر إرسال التقييم حالياً.'),
+        correlationId,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      bookingId: auth.booking.id,
+      bookingCode: auth.booking.booking_code,
+      correlationId,
+    });
+  } catch {
+    return res.status(500).json({
+      ok: false,
+      error: 'تعذر إرسال التقييم حالياً.',
+      correlationId,
+    });
+  }
+}
+
+export async function handleCustomerSubmitComplaint(
+  req: ApiRequest,
+  res: ApiResponse,
+) {
+  const correlationId = getCorrelationId(req, res);
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
+  }
+
+  const clientIp = getClientIp(req);
+  const rl = await checkRateLimit(`booking-complaint:${clientIp}`, 12, 15 * 60 * 1000);
+  if (rl.unavailable) {
+    return res.status(503).json({
+      ok: false,
+      error: 'الخدمة غير متاحة مؤقتاً. يرجى المحاولة لاحقاً.',
+      correlationId,
+    });
+  }
+  if (!rl.allowed) {
+    return res.status(429).json({
+      ok: false,
+      error: `محاولات كثيرة متتالية. يرجى الانتظار ${rl.retryAfterSec} ثانية.`,
+      correlationId,
+    });
+  }
+
+  if (!verifyCsrfProtection(req)) {
+    return res.status(403).json({
+      ok: false,
+      error: 'طلب غير موثق المصدر.',
+      correlationId,
+    });
+  }
+
+  const body = parseJsonBody<{
+    bookingId?: unknown;
+    bookingCode?: unknown;
+    customerPhone?: unknown;
+    complaintType?: unknown;
+    description?: unknown;
+  }>(req);
+
+  const bookingId = typeof body.bookingId === 'string' ? body.bookingId.trim() : '';
+  const bookingCode =
+    typeof body.bookingCode === 'string' ? body.bookingCode.trim().toUpperCase() : '';
+  const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+  const complaintType =
+    typeof body.complaintType === 'string' ? body.complaintType.trim() : '';
+  const description = typeof body.description === 'string' ? body.description.trim() : '';
+
+  if (
+    !UUID_RE.test(bookingId) ||
+    !BOOKING_CODE_RE.test(bookingCode) ||
+    !complaintType ||
+    complaintType.length > 80 ||
+    description.length < 10 ||
+    description.length > 2000
+  ) {
+    return res.status(400).json({
+      ok: false,
+      error: 'بيانات البلاغ غير صالحة أو أن الوصف أقصر من المطلوب.',
+      correlationId,
+    });
+  }
+
+  const supabase = getSupabaseServiceClient();
+  if (!supabase) {
+    return res.status(503).json({
+      ok: false,
+      notConfigured: true,
+      error: 'متغيرات الخادم SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY غير مضبوطة بعد.',
+      correlationId,
+    });
+  }
+
+  try {
+    const auth = await verifyCustomerActionOwnership(
+      supabase,
+      bookingId,
+      bookingCode,
+      extractBearerToken(req),
+      customerPhone,
+    );
+    if (!auth.ok) {
+      return res.status(auth.status).json({
+        ok: false,
+        error: auth.error,
+        correlationId,
+      });
+    }
+
+    const { error } = await supabase.rpc('submit_booking_complaint', {
+      p_booking_id: auth.booking.id,
+      p_booking_code: auth.booking.booking_code,
+      p_customer_phone: auth.booking.customer_phone,
+      p_complaint_type: complaintType,
+      p_description: description,
+    });
+
+    if (error) {
+      return res.status(400).json({
+        ok: false,
+        error: sanitizeDatabaseErrorMessage(error.message, 'تعذر إرسال البلاغ حالياً.'),
+        correlationId,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      bookingId: auth.booking.id,
+      bookingCode: auth.booking.booking_code,
+      correlationId,
+    });
+  } catch {
+    return res.status(500).json({
+      ok: false,
+      error: 'تعذر إرسال البلاغ حالياً.',
+      correlationId,
+    });
+  }
+}
+
+
 

@@ -331,6 +331,16 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
   const complaintPanelRef = useRef<HTMLFormElement | null>(null);
   const complaintCloseRef = useRef<HTMLButtonElement | null>(null);
 
+  const resolveBookingToken = (booking?: CreatedBooking | null): string => {
+    const direct = booking?.customer_access_token?.trim() || '';
+    if (direct.length >= 12) return direct;
+    if (typeof window !== 'undefined') {
+      const urlToken = new URLSearchParams(window.location.search).get('track')?.trim() || '';
+      if (urlToken.length >= 12) return urlToken;
+    }
+    return '';
+  };
+
   const syncAllBookings = async () => {
     if (!isSupabaseConfigured) return;
     const tokenParam =
@@ -352,11 +362,21 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     const tokenRefreshed: CreatedBooking[] = [];
     for (const accessToken of tokensToFetch) {
       try {
-        const { data, error } = await supabase.rpc('get_customer_bookings_by_token', {
-          p_access_token: accessToken,
+        const res = await fetch('/api/bookings/lookup', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ mode: 'token' }),
         });
-        if (!error && Array.isArray(data) && data.length > 0) {
-          for (const r of data as Record<string, any>[]) {
+        const payload = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          bookings?: Record<string, any>[];
+        };
+        if (res.ok && payload.ok && Array.isArray(payload.bookings) && payload.bookings.length > 0) {
+          for (const r of payload.bookings) {
             const existingRecent = recentBookings.find(
               (b) => b.booking_code === String(r.booking_code),
             );
@@ -401,12 +421,24 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
     const phoneRefreshed: CreatedBooking[] = [];
     for (const item of toRefresh) {
       try {
-        const { data, error } = await supabase.rpc('get_customer_booking_by_phone', {
-          p_booking_code: item.booking_code,
-          p_customer_phone: item.customer_phone,
+        const res = await fetch('/api/bookings/lookup', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({
+            mode: 'phone',
+            bookingCode: item.booking_code,
+            customerPhone: item.customer_phone,
+          }),
         });
-        if (!error && Array.isArray(data) && data.length > 0) {
-          const r = data[0];
+        const payload = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          bookings?: Record<string, any>[];
+        };
+        if (res.ok && payload.ok && Array.isArray(payload.bookings) && payload.bookings.length > 0) {
+          const r = payload.bookings[0];
           if (r.status && r.status !== item.status) {
             onUpdateBookingStatus(item.booking_code, r.status);
           }
@@ -587,13 +619,26 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 
     setLookupLoading(true);
     try {
-      const { data, error } = await supabase.rpc('get_customer_booking_by_phone', {
-        p_booking_code: trackCode.trim().toUpperCase(),
-        p_customer_phone: trackPhone.trim(),
+      const res = await fetch('/api/bookings/lookup', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          mode: 'phone',
+          bookingCode: trackCode.trim().toUpperCase(),
+          customerPhone: trackPhone.trim(),
+        }),
       });
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        bookings?: Record<string, any>[];
+        error?: string;
+      };
 
-      if (!error && Array.isArray(data) && data.length > 0) {
-        const r = data[0];
+      if (res.ok && payload.ok && Array.isArray(payload.bookings) && payload.bookings.length > 0) {
+        const r = payload.bookings[0];
         const found: CreatedBooking = {
           booking_id: String(r.booking_id),
           booking_code: String(r.booking_code),
@@ -626,7 +671,11 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
           ...prev.filter((item) => item.booking_code !== found.booking_code),
         ]);
       } else {
-        setLookupError('لم يتم العثور على حجز مطابق لرمز الحجز ورقم الهاتف.');
+        setLookupError(
+          !res.ok && payload.error
+            ? sanitizeCustomerRpcError(payload.error, 'لم يتم العثور على حجز مطابق لرمز الحجز ورقم الهاتف.')
+            : 'لم يتم العثور على حجز مطابق لرمز الحجز ورقم الهاتف.',
+        );
       }
     } catch {
       setLookupError('تعذر البحث عن الحجز حالياً.');
@@ -815,15 +864,33 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         );
       }
 
-      const { error } = await supabase.rpc('request_full_refund', {
-        p_booking_id: refundTarget.booking_id,
-        p_booking_code: refundTarget.booking_code,
-        p_customer_rib: accountValidation.value,
-        p_reason: refundReason,
-        p_customer_phone: refundPhone.trim() || trackPhone.trim() || null,
+      const token = resolveBookingToken(refundTarget);
+      const phoneInput = (refundPhone.trim() || refundTarget.customer_phone || trackPhone.trim() || '').trim();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch('/api/bookings/refund', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          bookingId: refundTarget.booking_id,
+          bookingCode: refundTarget.booking_code,
+          customerRib: accountValidation.value,
+          reason: refundReason,
+          customerPhone: phoneInput,
+        }),
       });
-      if (error) {
-        throw new Error(sanitizeCustomerRpcError(error.message, 'تعذر تسجيل طلب الاسترجاع.'));
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !payload.ok) {
+        throw new Error(sanitizeCustomerRpcError(payload.error, 'تعذر تسجيل طلب الاسترجاع.'));
       }
 
       onUpdateBookingStatus(activeCode, 'refund_requested');
@@ -877,15 +944,33 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 
     setReviewSubmitting(true);
     try {
-      const { error } = await supabase.rpc('submit_booking_review', {
-        p_booking_id: reviewTarget.booking_id,
-        p_booking_code: reviewTarget.booking_code,
-        p_customer_phone: reviewPhone.trim() || reviewTarget.customer_phone || '',
-        p_rating: reviewRating,
-        p_comment: reviewComment.trim() || null,
+      const token = resolveBookingToken(reviewTarget);
+      const phoneInput = (reviewPhone.trim() || reviewTarget.customer_phone || trackPhone.trim() || '').trim();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch('/api/bookings/review', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          bookingId: reviewTarget.booking_id,
+          bookingCode: reviewTarget.booking_code,
+          customerPhone: phoneInput,
+          rating: reviewRating,
+          comment: reviewComment.trim(),
+        }),
       });
-      if (error) {
-        throw new Error(sanitizeCustomerRpcError(error.message, 'تعذر إرسال التقييم حالياً.'));
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !payload.ok) {
+        throw new Error(sanitizeCustomerRpcError(payload.error, 'تعذر إرسال التقييم حالياً.'));
       }
 
       const code = reviewTarget.booking_code;
@@ -930,15 +1015,33 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
 
     setComplaintSubmitting(true);
     try {
-      const { error } = await supabase.rpc('submit_booking_complaint', {
-        p_booking_id: complaintTarget.booking_id,
-        p_booking_code: complaintTarget.booking_code,
-        p_customer_phone: complaintPhone.trim() || complaintTarget.customer_phone || '',
-        p_complaint_type: complaintType,
-        p_description: complaintDescription.trim(),
+      const token = resolveBookingToken(complaintTarget);
+      const phoneInput = (complaintPhone.trim() || complaintTarget.customer_phone || trackPhone.trim() || '').trim();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch('/api/bookings/complaint', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          bookingId: complaintTarget.booking_id,
+          bookingCode: complaintTarget.booking_code,
+          customerPhone: phoneInput,
+          complaintType,
+          description: complaintDescription.trim(),
+        }),
       });
-      if (error) {
-        throw new Error(sanitizeCustomerRpcError(error.message, 'تعذر إرسال البلاغ حالياً.'));
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !payload.ok) {
+        throw new Error(sanitizeCustomerRpcError(payload.error, 'تعذر إرسال البلاغ حالياً.'));
       }
 
       setComplaintFeedback(

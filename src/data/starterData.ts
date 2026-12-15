@@ -33,12 +33,44 @@ const BUNDLED_CAR_ASSETS = new Set<string>([
 
 export function getModelFallbackImage(brand: string, model: string): string {
   const key = `${brand} ${model}`.toLowerCase();
-  if (key.includes('duster')) return carDaciaDuster;
-  if (key.includes('sandero') || key.includes('logan') || key.includes('dacia')) return carDaciaDuster;
-  if (key.includes('clio') || key.includes('megane') || key.includes('renault')) return carRenaultClio;
-  if (key.includes('208') || key.includes('301') || key.includes('peugeot') || key.includes('c3') || key.includes('citro')) return carPeugeot208;
-  if (key.includes('tucson') || key.includes('hyundai')) return carHyundaiTucson;
-  if (key.includes('golf') || key.includes('polo') || key.includes('volkswagen') || key.includes('vw') || key.includes('ford') || key.includes('fiesta') || key.includes('focus')) return carVwGolf;
+  if (key.includes('duster') || key.includes('sandero') || key.includes('logan') || key.includes('dacia')) {
+    return carDaciaDuster;
+  }
+  if (key.includes('tucson') || key.includes('hyundai')) {
+    return key.includes('i10') ? carPeugeot208 : carHyundaiTucson;
+  }
+  if (
+    key.includes('clio') ||
+    key.includes('megane') ||
+    key.includes('renault') ||
+    key.includes('toyota') ||
+    key.includes('kia')
+  ) {
+    return carRenaultClio;
+  }
+  if (
+    key.includes('208') ||
+    key.includes('301') ||
+    key.includes('peugeot') ||
+    key.includes('c3') ||
+    key.includes('citro') ||
+    key.includes('fiat') ||
+    key.includes('500')
+  ) {
+    return carPeugeot208;
+  }
+  if (
+    key.includes('golf') ||
+    key.includes('polo') ||
+    key.includes('volkswagen') ||
+    key.includes('vw') ||
+    key.includes('ford') ||
+    key.includes('fiesta') ||
+    key.includes('focus') ||
+    key.includes('opel')
+  ) {
+    return carVwGolf;
+  }
   return DEFAULT_CAR_IMAGE_URL;
 }
 

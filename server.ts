@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ApiRequest, ApiResponse } from './src/server/http.ts';
+import { withApiErrorGuard, isSecurityConfigError, type ApiRequest, type ApiResponse } from './src/server/http.ts';
 import {
   handleAdminAction,
   handleAdminDashboard,
@@ -22,10 +22,20 @@ import {
 } from './src/server/agencyHandlers.ts';
 import {
   handleBookingVoucher,
+  handleCancelDraft,
+  handleCreateBooking,
+  handleCustomerBookingLookup,
+  handleCustomerRefundRequest,
+  handleCustomerSubmitComplaint,
+  handleCustomerSubmitReview,
   handleReceiptSubmit,
   handleReceiptUploadUrl,
 } from './src/server/bookingHandlers.ts';
-import { handleCronExpireBookings } from './src/server/cronHandlers.ts';
+import {
+  handleCronExpireBookings,
+  startInternalMaintenanceScheduler,
+} from './src/server/cronHandlers.ts';
+import { handleHealthCheck } from './src/server/healthHandler.ts';
 import { applySeoResponseHeaders } from './src/server/seoHeaders.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -47,8 +57,9 @@ const isProduction = process.env.NODE_ENV === 'production';
 function adapt(
   fn: (req: ApiRequest, res: ApiResponse) => unknown | Promise<unknown>,
 ): express.RequestHandler {
+  const guarded = withApiErrorGuard(fn);
   return (req, res, next) => {
-    Promise.resolve(fn(req as unknown as ApiRequest, res as unknown as ApiResponse)).catch(next);
+    Promise.resolve(guarded(req as unknown as ApiRequest, res as unknown as ApiResponse)).catch(next);
   };
 }
 
@@ -89,14 +100,8 @@ async function startServer() {
     return res.type('application/xml; charset=utf-8').sendFile(sitemapFilePath);
   });
 
-  // Health endpoint
-  app.get('/api/health', (_req, res) => {
-    res.json({
-      status: 'ok',
-      service: 'karya-morocco-spa',
-      timestamp: new Date().toISOString(),
-    });
-  });
+  // Health & non-sensitive platform readiness endpoint
+  app.get('/api/health', adapt(handleHealthCheck));
 
   // Admin API routes
   app.get('/api/admin/session', adapt(handleAdminSession));
@@ -113,7 +118,13 @@ async function startServer() {
   app.get('/api/agency/data', adapt(handleAgencyData));
   app.post('/api/agency/action', adapt(handleAgencyAction));
 
-  // Customer receipt signed upload, final submission, and verified voucher routes
+  // Customer booking creation, lookup, actions, draft cancellation, receipt submission, and verified voucher routes
+  app.post('/api/bookings/create', adapt(handleCreateBooking));
+  app.post('/api/bookings/lookup', adapt(handleCustomerBookingLookup));
+  app.post('/api/bookings/refund', adapt(handleCustomerRefundRequest));
+  app.post('/api/bookings/review', adapt(handleCustomerSubmitReview));
+  app.post('/api/bookings/complaint', adapt(handleCustomerSubmitComplaint));
+  app.post('/api/bookings/cancel-draft', adapt(handleCancelDraft));
   app.post('/api/bookings/receipt-upload', adapt(handleReceiptUploadUrl));
   app.post('/api/bookings/receipt-submit', adapt(handleReceiptSubmit));
   app.post('/api/bookings/voucher', adapt(handleBookingVoucher));
@@ -146,12 +157,39 @@ async function startServer() {
     }
   }
 
+  app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const configIssue = isSecurityConfigError(err);
+    if (res.headersSent) return;
+    if (req.path.startsWith('/api/')) {
+      return res.status(configIssue ? 503 : 500).json({
+        ok: false,
+        ...(configIssue ? { notConfigured: true } : {}),
+        error: configIssue
+          ? 'إعدادات أمان الخادم غير مكتملة في بيئة التشغيل الحالية.'
+          : 'حدث خطأ غير متوقع في الخادم. يرجى المحاولة لاحقاً.',
+      });
+    }
+    return res.status(500).type('text/plain; charset=utf-8').send('Internal Server Error');
+  });
+
+  let scheduler: { enabled: boolean; stop: () => void } = { enabled: false, stop: () => {} };
+
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Karya server running on http://0.0.0.0:${PORT}`);
+    scheduler = startInternalMaintenanceScheduler();
   });
+
+  const shutdown = () => {
+    scheduler.stop();
+    httpServer.close();
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

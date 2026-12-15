@@ -6,6 +6,8 @@
 --              The existing unique index separately normalizes transfer references with UPPER(TRIM).
 -- ============================================================================
 
+BEGIN;
+
 CREATE OR REPLACE FUNCTION public.submit_payment_receipt(
     p_booking_id UUID,
     p_booking_code TEXT,
@@ -19,7 +21,7 @@ CREATE OR REPLACE FUNCTION public.submit_payment_receipt(
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
     v_bank RECORD;
@@ -70,7 +72,7 @@ BEGIN
         RAISE EXCEPTION 'الحجز غير موجود أو لا يمكن تعديل وصل الدفع في هذه المرحلة';
     END IF;
 
-    PERFORM set_config('karya.allow_internal_booking_mutation', 'on', true);
+    PERFORM pg_catalog.set_config('karya.allow_internal_booking_mutation', 'on', true);
 
     BEGIN
         UPDATE public.bookings
@@ -88,11 +90,11 @@ BEGIN
         WHERE id = p_booking_id;
     EXCEPTION
         WHEN unique_violation THEN
-            PERFORM set_config('karya.allow_internal_booking_mutation', 'off', true);
+            PERFORM pg_catalog.set_config('karya.allow_internal_booking_mutation', 'off', true);
             RAISE EXCEPTION 'مرجع التحويل البنكي هذا مستخدم بالفعل في حجز آخر لنفس البنك.';
     END;
 
-    PERFORM set_config('karya.allow_internal_booking_mutation', 'off', true);
+    PERFORM pg_catalog.set_config('karya.allow_internal_booking_mutation', 'off', true);
 
     IF v_booking.status IN ('pending_payment', 'rejected') THEN
         PERFORM public.transition_booking_status(
@@ -114,4 +116,9 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.submit_payment_receipt(UUID, TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.submit_payment_receipt(UUID, TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.submit_payment_receipt(UUID, TEXT, UUID, TEXT, TEXT, TEXT, TEXT, TEXT)
+    TO service_role;
+
+COMMIT;

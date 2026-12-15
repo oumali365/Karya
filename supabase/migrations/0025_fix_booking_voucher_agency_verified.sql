@@ -13,6 +13,7 @@ CREATE OR REPLACE FUNCTION public.get_booking_voucher_for_customer_v1(
 )
 RETURNS JSONB
 LANGUAGE plpgsql
+STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog, public, extensions
 AS $$
@@ -27,6 +28,10 @@ DECLARE
 BEGIN
     IF v_clean_code = '' THEN
         RAISE EXCEPTION 'رمز الحجز مطلوب لعرض بطاقة الحجز الموثّقة.';
+    END IF;
+
+    IF v_clean_hash = '' AND LENGTH(v_clean_phone) < 8 THEN
+        RAISE EXCEPTION 'تعذر التحقق من ملكية الحجز. يرجى استخدام رابط الحجز أو رقم الهاتف.';
     END IF;
 
     SELECT

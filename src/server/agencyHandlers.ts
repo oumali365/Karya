@@ -679,7 +679,10 @@ export async function handleAgencyAuth(req: ApiRequest, res: ApiResponse) {
     ok: true,
     agency: {
       ...agencyProfile,
-      logo_url: resolveAgencyLogoDisplayUrl(rawLogoUrl, getAgencyLogoSupabaseBaseUrl()),
+      ...mapAgencyProfile({
+        ...agencyProfile,
+        logo_url: rawLogoUrl,
+      }),
     },
     sessionToken: cookieToken,
     correlationId,

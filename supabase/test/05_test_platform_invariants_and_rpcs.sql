@@ -225,37 +225,50 @@ BEGIN
     ASSERT has_function_privilege('anon', 'public.get_nearby_cars(text,double precision,double precision,double precision,timestamptz,integer)', 'execute'),
         'Test 5.2 Failed: get_nearby_cars must be executable by anon';
 
-    ASSERT has_function_privilege('anon', 'public.create_booking(uuid,text,text,text,integer,timestamptz,uuid,text,text,text,date,text,text)', 'execute'),
-        'Test 5.3 Failed: create_booking must be executable by anon';
-
-    ASSERT NOT has_function_privilege('anon', 'public.submit_payment_receipt(uuid,text,uuid,text,text,text,text,text)', 'execute'),
-        'Test 5.4 Failed: legacy submit_payment_receipt must NOT be executable by anon';
-    ASSERT NOT has_function_privilege('authenticated', 'public.submit_payment_receipt(uuid,text,uuid,text,text,text,text,text)', 'execute'),
-        'Test 5.4.a Failed: legacy submit_payment_receipt must NOT be executable by authenticated';
-    ASSERT NOT has_function_privilege('service_role', 'public.submit_payment_receipt(uuid,text,uuid,text,text,text,text,text)', 'execute'),
-        'Test 5.4.b Failed: legacy submit_payment_receipt must NOT be executable by service_role';
+    ASSERT to_regprocedure('public.submit_payment_receipt(uuid,text,uuid,text,text)') IS NULL,
+        'Test 5.4 Failed: legacy 5-arg submit_payment_receipt must be dropped';
+    ASSERT to_regprocedure('public.submit_payment_receipt(uuid,text,uuid,text,text,text,text,text)') IS NULL,
+        'Test 5.4.a Failed: legacy 8-arg submit_payment_receipt must be dropped';
     ASSERT NOT has_function_privilege('anon', 'public.submit_payment_receipt_atomic(uuid,text,text,uuid,text,text,text,text,text,text)', 'execute'),
         'Test 5.4.c Failed: atomic receipt RPC must NOT be executable by anon';
     ASSERT has_function_privilege('service_role', 'public.submit_payment_receipt_atomic(uuid,text,text,uuid,text,text,text,text,text,text)', 'execute'),
         'Test 5.4.d Failed: atomic receipt RPC must be executable by service_role';
 
-    ASSERT has_function_privilege('anon', 'public.cancel_pending_booking(uuid,text)', 'execute'),
-        'Test 5.5 Failed: cancel_pending_booking must be executable by anon';
+    -- Customer booking/lookup/review/complaint RPCs are server-routed (service_role only after 0026)
+    ASSERT NOT has_function_privilege('anon', 'public.create_booking(uuid,text,text,text,integer,timestamptz,uuid,text,text,text,date,text,text)', 'execute'),
+        'Test 5.3 Failed: create_booking must NOT be executable directly by anon';
+    ASSERT has_function_privilege('service_role', 'public.create_booking(uuid,text,text,text,integer,timestamptz,uuid,text,text,text,date,text,text)', 'execute'),
+        'Test 5.3.a Failed: create_booking must be executable by service_role';
 
-    ASSERT has_function_privilege('anon', 'public.get_customer_booking_by_phone(text,text)', 'execute'),
-        'Test 5.6 Failed: get_customer_booking_by_phone must be executable by anon';
+    ASSERT NOT has_function_privilege('anon', 'public.cancel_pending_booking(uuid,text)', 'execute'),
+        'Test 5.5 Failed: cancel_pending_booking must NOT be executable by anon';
+    ASSERT has_function_privilege('service_role', 'public.cancel_pending_booking(uuid,text)', 'execute'),
+        'Test 5.5.a Failed: cancel_pending_booking must be executable by service_role';
 
-    ASSERT has_function_privilege('anon', 'public.get_customer_bookings_by_token(text)', 'execute'),
-        'Test 5.7 Failed: get_customer_bookings_by_token must be executable by anon';
+    ASSERT NOT has_function_privilege('anon', 'public.get_customer_booking_by_phone(text,text)', 'execute'),
+        'Test 5.6 Failed: get_customer_booking_by_phone must NOT be executable by anon';
+    ASSERT has_function_privilege('service_role', 'public.get_customer_booking_by_phone(text,text)', 'execute'),
+        'Test 5.6.a Failed: get_customer_booking_by_phone must be executable by service_role';
 
-    ASSERT has_function_privilege('anon', 'public.request_full_refund(uuid,text,text,text,text,text)', 'execute'),
-        'Test 5.8 Failed: request_full_refund must be executable by anon';
+    ASSERT NOT has_function_privilege('anon', 'public.get_customer_bookings_by_token(text)', 'execute'),
+        'Test 5.7 Failed: get_customer_bookings_by_token must NOT be executable by anon';
+    ASSERT has_function_privilege('service_role', 'public.get_customer_bookings_by_token(text)', 'execute'),
+        'Test 5.7.a Failed: get_customer_bookings_by_token must be executable by service_role';
 
-    ASSERT has_function_privilege('anon', 'public.submit_booking_review(uuid,text,text,integer,text)', 'execute'),
-        'Test 5.9 Failed: submit_booking_review must be executable by anon';
+    ASSERT NOT has_function_privilege('anon', 'public.request_full_refund(uuid,text,text,text,text,text)', 'execute'),
+        'Test 5.8 Failed: request_full_refund must NOT be executable by anon';
+    ASSERT has_function_privilege('service_role', 'public.request_full_refund(uuid,text,text,text,text,text)', 'execute'),
+        'Test 5.8.a Failed: request_full_refund must be executable by service_role';
 
-    ASSERT has_function_privilege('anon', 'public.submit_booking_complaint(uuid,text,text,text,text,text)', 'execute'),
-        'Test 5.10 Failed: submit_booking_complaint must be executable by anon';
+    ASSERT NOT has_function_privilege('anon', 'public.submit_booking_review(uuid,text,text,integer,text)', 'execute'),
+        'Test 5.9 Failed: submit_booking_review must NOT be executable by anon';
+    ASSERT has_function_privilege('service_role', 'public.submit_booking_review(uuid,text,text,integer,text)', 'execute'),
+        'Test 5.9.a Failed: submit_booking_review must be executable by service_role';
+
+    ASSERT NOT has_function_privilege('anon', 'public.submit_booking_complaint(uuid,text,text,text,text,text)', 'execute'),
+        'Test 5.10 Failed: submit_booking_complaint must NOT be executable by anon';
+    ASSERT has_function_privilege('service_role', 'public.submit_booking_complaint(uuid,text,text,text,text,text)', 'execute'),
+        'Test 5.10.a Failed: submit_booking_complaint must be executable by service_role';
 
     ASSERT NOT has_function_privilege('anon', 'public.agency_add_catalog_car(uuid,text,uuid,text,text,text,text,text,numeric,integer,integer,text,numeric,text)', 'execute'),
         'Test 5.11 Failed: agency_add_catalog_car must NOT be executable by anon';

@@ -1,5 +1,15 @@
 -- ============================================================================
--- Karya Seed Data (Idempotent Initial Reference Data for Clean Supabase DB)
+-- Karya Production-Safe Reference Seed (Idempotent Initial Reference Data)
+-- ============================================================================
+-- Contains ONLY non-secret, non-dummy reference data safe for a clean DB:
+--   1. Moroccan cities (public.cities)
+--   2. Platform policy defaults (public.platform_settings)
+--   3. Central economic car catalog (public.car_catalog)
+--
+-- IMPORTANT:
+-- - NEVER seed fake platform_banks RIBs or demo admin accounts here.
+-- - For local development demo bank accounts, run `supabase/seed.dev.sql`.
+-- - For production platform banks, configure real verified RIBs from Admin Console.
 -- ============================================================================
 BEGIN;
 
@@ -18,19 +28,13 @@ INSERT INTO public.cities (slug, name_ar, name_fr, latitude, longitude) VALUES
     ('nador', 'الناظور', 'Nador', 35.1681, -2.9335)
 ON CONFLICT (slug) DO NOTHING;
 
-INSERT INTO public.platform_banks (code, short_name, display_name_ar, account_holder_name, rib, sort_order) VALUES
-    ('AL_BARID', 'AL BARID', 'البريد بنك', 'Karya Platform SARL', '350 810 0000000000001234 45', 1),
-    ('CHAABI',   'CHAABI',   'البنك الشعبي', 'Karya Platform SARL', '101 780 2111100000005678 12', 2),
-    ('CIH',      'CIH',      'CIH Bank',     'Karya Platform SARL', '230 780 0000000000009012 34', 3),
-    ('TIJJARI',  'TIJJARI',  'التجاري وفا بنك', 'Karya Platform SARL', '007 780 0000000000003456 78', 4),
-    ('BMCE',     'BMCE',     'Bank of Africa', 'Karya Platform SARL', '011 780 0000000000007890 91', 5),
-    ('CASHPLUS', 'CASHPLUS', 'كاش بلوس',     'Karya Platform SARL', '840 780 0000000000004321 65', 6)
-ON CONFLICT (code) DO NOTHING;
-
 INSERT INTO public.platform_settings (id, min_license_years, allow_check_guarantee, max_deposit_amount, default_commission_rate)
 VALUES (1, 2, false, 3000, 0.1000)
 ON CONFLICT (id) DO NOTHING;
 
+-- image_url remains NULL by default so the frontend resolves each model to its
+-- hashed Vite bundle asset via resolveCatalogImage() without storing stale build paths.
+-- Admins can optionally override any model with a verified HTTPS Storage/CDN URL.
 INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission, image_url) VALUES
     ('Dacia', 'Sandero Stepway', 'Économique', 5, 'diesel', 'manual', NULL),
     ('Dacia', 'Logan', 'Économique', 5, 'diesel', 'manual', NULL),

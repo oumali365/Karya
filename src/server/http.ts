@@ -152,3 +152,38 @@ export function parseJsonBody<T = Record<string, unknown>>(req: ApiRequest): T {
   }
   return {} as T;
 }
+
+export function isSecurityConfigError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    (err.message.includes('[SECURITY ERROR]') ||
+      err.message.includes('ADMIN_SESSION_SECRET') ||
+      err.message.includes('RATE_LIMIT_SECRET'))
+  );
+}
+
+export function withApiErrorGuard(
+  handler: (req: ApiRequest, res: ApiResponse) => unknown | Promise<unknown>,
+): (req: ApiRequest, res: ApiResponse) => Promise<unknown> {
+  return async (req: ApiRequest, res: ApiResponse) => {
+    const correlationId = getCorrelationId(req, res);
+    try {
+      return await handler(req, res);
+    } catch (err) {
+      const configIssue = isSecurityConfigError(err);
+      console.error(
+        `[API Error] correlationId=${correlationId} configIssue=${configIssue}`,
+        err instanceof Error ? err.name : 'UnknownError',
+      );
+      return res.status(configIssue ? 503 : 500).json({
+        ok: false,
+        ...(configIssue ? { notConfigured: true } : {}),
+        error: configIssue
+          ? 'إعدادات أمان الخادم غير مكتملة في بيئة التشغيل الحالية.'
+          : 'حدث خطأ غير متوقع في الخادم. يرجى المحاولة لاحقاً.',
+        correlationId,
+      });
+    }
+  };
+}
+

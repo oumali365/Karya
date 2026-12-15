@@ -17,27 +17,13 @@ DECLARE
     v_public_anon_allowlist TEXT[] := ARRAY[
         'public.is_admin()',
         'public.get_platform_settings()',
-        'public.get_nearby_cars(text, double precision, double precision, double precision, timestamp with time zone, integer)',
-        'public.create_booking(uuid, text, text, text, integer, timestamp with time zone, uuid, text, text, text, date, text, text)',
-        'public.cancel_pending_booking(uuid, text)',
-        'public.get_customer_booking_by_phone(text, text)',
-        'public.get_customer_bookings_by_token(text)',
-        'public.request_full_refund(uuid, text, text, text, text, text)',
-        'public.submit_booking_review(uuid, text, text, integer, text)',
-        'public.submit_booking_complaint(uuid, text, text, text, text, text)'
+        'public.get_nearby_cars(text, double precision, double precision, double precision, timestamp with time zone, integer)'
     ];
     v_auth_allowlist TEXT[] := ARRAY[
         'public.is_admin()',
         'public.get_agency_verification_status(uuid)',
         'public.get_platform_settings()',
-        'public.get_nearby_cars(text, double precision, double precision, double precision, timestamp with time zone, integer)',
-        'public.create_booking(uuid, text, text, text, integer, timestamp with time zone, uuid, text, text, text, date, text, text)',
-        'public.cancel_pending_booking(uuid, text)',
-        'public.get_customer_booking_by_phone(text, text)',
-        'public.get_customer_bookings_by_token(text)',
-        'public.request_full_refund(uuid, text, text, text, text, text)',
-        'public.submit_booking_review(uuid, text, text, integer, text)',
-        'public.submit_booking_complaint(uuid, text, text, text, text, text)'
+        'public.get_nearby_cars(text, double precision, double precision, double precision, timestamp with time zone, integer)'
     ];
 BEGIN
     SELECT array_agg(format('%s.%s(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)))
@@ -147,7 +133,18 @@ DECLARE
         'public.settle_booking_internal(uuid, numeric, numeric)',
         'public.expire_stale_pending_bookings(integer)',
         'public.auto_complete_returned_bookings(integer)',
-        'public.get_operational_metrics()'
+        'public.get_operational_metrics()',
+        -- Server-routed customer & voucher RPCs (service_role only after 0021-0026)
+        'public.create_booking(uuid, text, text, text, integer, timestamp with time zone, uuid, text, text, text, date, text, text)',
+        'public.cancel_pending_booking(uuid, text)',
+        'public.get_customer_booking_by_phone(text, text)',
+        'public.get_customer_bookings_by_token(text)',
+        'public.request_full_refund(uuid, text, text, text, text, text)',
+        'public.submit_booking_review(uuid, text, text, integer, text)',
+        'public.submit_booking_complaint(uuid, text, text, text, text, text)',
+        'public.submit_payment_receipt_atomic(uuid, text, text, uuid, text, text, text, text, text, text)',
+        'public.get_booking_voucher_for_customer_v1(text, text, text)',
+        'public.agency_verify_booking_voucher_v1(uuid, text, text, uuid)'
     ];
     v_sig TEXT;
 BEGIN
@@ -584,8 +581,34 @@ BEGIN
     VALUES (v_agency_id, v_catalog_id, 'T6Brand', 'T6Model', 300, 0, 't6-city', 'available', 'https://example.com/t6-car.jpg')
     RETURNING id INTO v_car_id;
 
+    -- Anon cannot directly execute server-routed create_booking after 0026
     PERFORM set_config('request.jwt.claims', '', true);
     EXECUTE 'SET LOCAL ROLE anon';
+
+    BEGIN
+        PERFORM public.create_booking(
+            v_car_id,
+            'زبون T6',
+            'T6CIN99',
+            '0661000099',
+            3,
+            NOW() + INTERVAL '14 days',
+            v_bank_id,
+            NULL,
+            NULL,
+            'T6-LIC-1',
+            '2020-01-01'::DATE,
+            'الدار البيضاء',
+            't6-anon-denied'
+        );
+        RAISE EXCEPTION 'T6.0 Expected insufficient_privilege for anon create_booking';
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            NULL;
+    END;
+
+    EXECUTE 'RESET ROLE';
+    EXECUTE 'SET LOCAL ROLE service_role';
 
     SELECT c.booking_id, c.booking_code
     INTO v_booking_id, v_booking_code
@@ -606,10 +629,8 @@ BEGIN
     ) c;
 
     ASSERT v_booking_id IS NOT NULL AND v_booking_code IS NOT NULL,
-        'T6.1 Failed: anon create_booking must succeed and invoke internal log_audit_event safely';
+        'T6.1 Failed: service_role create_booking must succeed and invoke internal log_audit_event safely';
 
-    -- Receipt submission is now a service-role-only server operation. The SQL
-    -- function independently verifies the booking token hash and exact Storage object.
     EXECUTE 'RESET ROLE';
 
     SELECT customer_access_token_hash
@@ -697,7 +718,7 @@ BEGIN
     ASSERT v_replay_blocked,
         'T6.2.c Failed: idempotency key must be bound to the original request hash';
 
-    EXECUTE 'SET LOCAL ROLE anon';
+    EXECUTE 'SET LOCAL ROLE service_role';
     SELECT g.status
       INTO v_lookup_status
       FROM public.get_customer_booking_by_phone(v_booking_code, '0661000099') g;
@@ -711,14 +732,14 @@ BEGIN
     ASSERT v_db_status = 'payment_uploaded',
         format('T6.2c Failed: expected payment_uploaded in bookings table, got %s', v_db_status);
 
-    -- Complete booking via service/superuser to test anon submit_booking_review -> recalculate_agency_trust_score
+    -- Complete booking via service/superuser to test service_role submit_booking_review -> recalculate_agency_trust_score
     PERFORM set_config('karya.allow_internal_booking_mutation', 'on', true);
     UPDATE public.bookings SET status = 'payment_verified' WHERE id = v_booking_id;
     UPDATE public.bookings SET status = 'car_delivered' WHERE id = v_booking_id;
     UPDATE public.bookings SET status = 'completed' WHERE id = v_booking_id;
     PERFORM set_config('karya.allow_internal_booking_mutation', 'off', true);
 
-    EXECUTE 'SET LOCAL ROLE anon';
+    EXECUTE 'SET LOCAL ROLE service_role';
     SELECT public.submit_booking_review(
         v_booking_id,
         v_booking_code,
@@ -729,7 +750,7 @@ BEGIN
     EXECUTE 'RESET ROLE';
 
     ASSERT v_review_ok IS TRUE,
-        'T6.3 Failed: anon submit_booking_review must succeed and invoke recalculate_agency_trust_score internally';
+        'T6.3 Failed: service_role submit_booking_review must succeed and invoke recalculate_agency_trust_score internally';
 END $$;
 
 ROLLBACK;

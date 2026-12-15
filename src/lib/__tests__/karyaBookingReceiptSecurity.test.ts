@@ -30,8 +30,17 @@ vi.mock('../../server/supabaseAdmin', () => ({
   }),
 }));
 
-import { handleReceiptSubmit, handleReceiptUploadUrl } from '../../server/bookingHandlers';
-import { verifyCsrfProtection } from '../../server/security';
+import {
+  handleCancelDraft,
+  handleReceiptSubmit,
+  handleReceiptUploadUrl,
+} from '../../server/bookingHandlers';
+import { withApiErrorGuard } from '../../server/http';
+import {
+  buildCookieAttributes,
+  getSessionSecret,
+  verifyCsrfProtection,
+} from '../../server/security';
 
 const VALID_BOOKING_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_BOOKING_ID = '22222222-2222-4222-8222-222222222222';
@@ -499,13 +508,14 @@ describe('Phase 1 / Step 3 / Atomic Receipt Submission Security', () => {
     ).toBe(true);
   });
 
-  it('10. fails closed when required Origins configuration is absent or preview-only (never opens wildcard/default)', async () => {
+  it('10. enforces strict same-origin fallback when Origins env is absent, ignores wildcards, and supports explicit hosted/run.app origins', async () => {
     delete process.env.ALLOWED_ORIGINS;
     delete process.env.SITE_URL;
     delete process.env.VITE_SITE_URL;
+    delete process.env.APP_URL;
 
-    // Non-production / test mode must still fail closed when Origins env is absent
-    const missingEnvTestRec = createMockRes();
+    // Missing Origin env AND missing same-origin/AJAX proof must fail closed with 403
+    const missingProofRec = createMockRes();
     await handleReceiptUploadUrl(
       {
         method: 'POST',
@@ -517,9 +527,9 @@ describe('Phase 1 / Step 3 / Atomic Receipt Submission Security', () => {
         socket: { remoteAddress: '127.0.0.14' },
         body: makeUploadBody(),
       },
-      missingEnvTestRec.res,
+      missingProofRec.res,
     );
-    expect(missingEnvTestRec.statusCode).toBe(403);
+    expect(missingProofRec.statusCode).toBe(403);
 
     process.env.NODE_ENV = 'production';
     delete process.env.VITEST;
@@ -528,44 +538,85 @@ describe('Phase 1 / Step 3 / Atomic Receipt Submission Security', () => {
       if (fnName === 'check_rate_limit') {
         return { data: { allowed: true, retry_after_sec: 0 }, error: null };
       }
+      if (fnName === 'submit_payment_receipt_atomic') {
+        return {
+          data: {
+            ok: true,
+            bookingId: VALID_BOOKING_ID,
+            bookingCode: VALID_BOOKING_CODE,
+            status: 'payment_uploaded',
+            receiptUrl: VALID_RECEIPT_PATH,
+          },
+          error: null,
+        };
+      }
       return { data: null, error: null };
     });
 
-    const missingEnvRec = createMockRes();
+    mockBookingSelect({
+      id: VALID_BOOKING_ID,
+      booking_code: VALID_BOOKING_CODE,
+      status: 'pending_payment',
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      customer_access_token_hash: sha256Hex(VALID_TOKEN_A),
+    });
+
+    // Legitimate same-origin Cloud Run / production request succeeds even when ALLOWED_ORIGINS is unset
+    const sameOriginRunAppRec = createMockRes();
     await handleReceiptSubmit(
       {
         method: 'POST',
         headers: {
-          origin: 'https://karya.ma',
-          host: 'karya.ma',
-          'x-forwarded-host': 'karya.ma',
+          origin: 'https://karya-app.europe-west2.run.app',
+          host: 'karya-app.europe-west2.run.app',
+          'x-forwarded-host': 'karya-app.europe-west2.run.app',
+          'sec-fetch-site': 'same-origin',
           'x-requested-with': 'XMLHttpRequest',
           authorization: `Bearer ${VALID_TOKEN_A}`,
         },
         socket: { remoteAddress: '127.0.0.14' },
         body: makeSubmitBody(),
       },
-      missingEnvRec.res,
+      sameOriginRunAppRec.res,
     );
-    expect(missingEnvRec.statusCode).toBe(403);
+    expect(sameOriginRunAppRec.statusCode).toBe(200);
 
-    // Even if ALLOWED_ORIGINS contains '*' or a preview domain, fail closed
+    // Wildcard '*' in ALLOWED_ORIGINS must never trust cross-origin evil.com
     process.env.ALLOWED_ORIGINS = '*,https://karya-git-feature.vercel.app';
-    const previewEnvRec = createMockRes();
+    const crossOriginWithWildcardRec = createMockRes();
     await handleReceiptUploadUrl(
       {
         method: 'POST',
         headers: {
-          origin: 'https://karya-git-feature.vercel.app',
+          origin: 'https://evil.com',
+          host: 'karya-git-feature.vercel.app',
+          'sec-fetch-site': 'same-origin',
           authorization: `Bearer ${VALID_TOKEN_A}`,
         },
         socket: { remoteAddress: '127.0.0.15' },
         body: makeUploadBody(),
       },
-      previewEnvRec.res,
+      crossOriginWithWildcardRec.res,
     );
-    expect(previewEnvRec.statusCode).toBe(403);
-    expect(mockFrom).not.toHaveBeenCalled();
+    expect(crossOriginWithWildcardRec.statusCode).toBe(403);
+
+    // Explicit hosted preview origin in ALLOWED_ORIGINS works when Origin == Host
+    const explicitPreviewRec = createMockRes();
+    await handleReceiptUploadUrl(
+      {
+        method: 'POST',
+        headers: {
+          origin: 'https://karya-git-feature.vercel.app',
+          host: 'karya-git-feature.vercel.app',
+          'sec-fetch-site': 'same-origin',
+          authorization: `Bearer ${VALID_TOKEN_A}`,
+        },
+        socket: { remoteAddress: '127.0.0.15' },
+        body: makeUploadBody(),
+      },
+      explicitPreviewRec.res,
+    );
+    expect(explicitPreviewRec.statusCode).toBe(200);
   });
 
   it('11. returns an uncertain result on network failure without retrying; the same idempotency key can recover on the next request', async () => {
@@ -636,4 +687,149 @@ describe('Phase 1 / Step 3 / Atomic Receipt Submission Security', () => {
     expect(handlerSrc).not.toContain('acquireLocalSubmitLease');
     expect(handlerSrc).not.toMatch(/Promise\.race\s*\(/);
   });
+
+  it('13. handleCancelDraft enforces Bearer ownership, cancels pending_payment via RPC, and rejects non-pending states', async () => {
+    const unauthRec = createMockRes();
+    await handleCancelDraft(
+      {
+        method: 'POST',
+        headers: { origin: 'https://karya.ma', 'sec-fetch-site': 'same-origin' },
+        socket: { remoteAddress: '127.0.0.18' },
+        body: { bookingId: VALID_BOOKING_ID, bookingCode: VALID_BOOKING_CODE },
+      },
+      unauthRec.res,
+    );
+    expect(unauthRec.statusCode).toBe(401);
+    expect(mockFrom).not.toHaveBeenCalled();
+
+    mockBookingSelect({
+      id: VALID_BOOKING_ID,
+      booking_code: VALID_BOOKING_CODE,
+      status: 'pending_payment',
+      customer_access_token_hash: sha256Hex(VALID_TOKEN_A),
+    });
+
+    const wrongTokenRec = createMockRes();
+    await handleCancelDraft(
+      {
+        method: 'POST',
+        headers: {
+          origin: 'https://karya.ma',
+          'sec-fetch-site': 'same-origin',
+          authorization: `Bearer ${VALID_TOKEN_B}`,
+        },
+        socket: { remoteAddress: '127.0.0.19' },
+        body: { bookingId: VALID_BOOKING_ID, bookingCode: VALID_BOOKING_CODE },
+      },
+      wrongTokenRec.res,
+    );
+    expect(wrongTokenRec.statusCode).toBe(403);
+    expect(mockRpc).not.toHaveBeenCalled();
+
+    mockBookingSelect({
+      id: VALID_BOOKING_ID,
+      booking_code: VALID_BOOKING_CODE,
+      status: 'payment_uploaded',
+      customer_access_token_hash: sha256Hex(VALID_TOKEN_A),
+    });
+
+    const uploadedRec = createMockRes();
+    await handleCancelDraft(
+      {
+        method: 'POST',
+        headers: {
+          origin: 'https://karya.ma',
+          'sec-fetch-site': 'same-origin',
+          authorization: `Bearer ${VALID_TOKEN_A}`,
+        },
+        socket: { remoteAddress: '127.0.0.20' },
+        body: { bookingId: VALID_BOOKING_ID, bookingCode: VALID_BOOKING_CODE },
+      },
+      uploadedRec.res,
+    );
+    expect(uploadedRec.statusCode).toBe(409);
+    expect(uploadedRec.body?.cancelled).toBe(false);
+
+    mockBookingSelect({
+      id: VALID_BOOKING_ID,
+      booking_code: VALID_BOOKING_CODE,
+      status: 'pending_payment',
+      customer_access_token_hash: sha256Hex(VALID_TOKEN_A),
+    });
+    mockRpc.mockResolvedValueOnce({ data: true, error: null });
+
+    const okRec = createMockRes();
+    await handleCancelDraft(
+      {
+        method: 'POST',
+        headers: {
+          origin: 'https://karya.ma',
+          'sec-fetch-site': 'same-origin',
+          authorization: `Bearer ${VALID_TOKEN_A}`,
+        },
+        socket: { remoteAddress: '127.0.0.21' },
+        body: { bookingId: VALID_BOOKING_ID, bookingCode: VALID_BOOKING_CODE },
+      },
+      okRec.res,
+    );
+    expect(okRec.statusCode).toBe(200);
+    expect(okRec.body?.ok).toBe(true);
+    expect(okRec.body?.cancelled).toBe(true);
+    expect(mockRpc).toHaveBeenCalledWith('cancel_pending_booking', {
+      p_booking_id: VALID_BOOKING_ID,
+      p_booking_code: VALID_BOOKING_CODE,
+    });
+  });
+
+  it('14. verifyCsrfProtection rejects cross-origin/cross-site headers even when X-Requested-With is set, buildCookieAttributes respects local HTTP, and withApiErrorGuard handles missing secrets safely', async () => {
+    expect(
+      verifyCsrfProtection({
+        method: 'POST',
+        headers: {
+          origin: 'https://evil.com',
+          host: 'karya.ma',
+          'x-requested-with': 'XMLHttpRequest',
+        },
+      }),
+    ).toBe(false);
+
+    expect(
+      verifyCsrfProtection({
+        method: 'POST',
+        headers: {
+          'sec-fetch-site': 'cross-site',
+          'x-requested-with': 'XMLHttpRequest',
+        },
+      }),
+    ).toBe(false);
+
+    process.env.NODE_ENV = 'production';
+    const localProdCookie = buildCookieAttributes(
+      {
+        method: 'POST',
+        headers: { host: 'localhost:3000', origin: 'http://localhost:3000' },
+      },
+      3600,
+    );
+    expect(localProdCookie).toContain('SameSite=Lax');
+    expect(localProdCookie).not.toContain('Secure');
+
+    const prevAdminSecret = process.env.ADMIN_SESSION_SECRET;
+    delete process.env.ADMIN_SESSION_SECRET;
+    try {
+      const guarded = withApiErrorGuard(() => {
+        getSessionSecret();
+      });
+      const rec = createMockRes();
+      await guarded({ method: 'GET', headers: {} }, rec.res);
+      expect(rec.statusCode).toBe(503);
+      expect(rec.body?.ok).toBe(false);
+      expect(rec.body?.notConfigured).toBe(true);
+      expect(String(rec.body?.error)).not.toContain('[SECURITY ERROR]');
+    } finally {
+      if (prevAdminSecret !== undefined) process.env.ADMIN_SESSION_SECRET = prevAdminSecret;
+      else delete process.env.ADMIN_SESSION_SECRET;
+    }
+  });
 });
+

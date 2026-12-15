@@ -28,6 +28,23 @@ export const getSessionSecret = (): string => {
   return 'karya-local-dev-fallback-secret-key-32bytes-min';
 };
 
+export const getVoucherSigningSecret = (): string => {
+  const dedicated = process.env.VOUCHER_SIGNING_SECRET?.trim();
+  const isProduction =
+    process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+
+  if (dedicated) {
+    if (isProduction && dedicated.length < 32) {
+      throw new Error(
+        '[SECURITY ERROR] VOUCHER_SIGNING_SECRET is invalid in production and must be at least 32 characters.',
+      );
+    }
+    return dedicated;
+  }
+
+  return getSessionSecret();
+};
+
 export const getRateLimitSecret = (): string => {
   const secret = process.env.RATE_LIMIT_SECRET?.trim();
   const isProduction =
@@ -185,7 +202,16 @@ export async function checkRateLimit(
     return { allowed: false, retryAfterSec: 60, unavailable: true };
   }
 
-  const normalizedKey = normalizeRateLimitKey(key);
+  let normalizedKey = '';
+  try {
+    normalizedKey = normalizeRateLimitKey(key);
+  } catch (err) {
+    console.error(
+      '[RateLimit FailClosed] reason=rate_limit_key_normalization_failed',
+      err instanceof Error ? err.name : 'UnknownError',
+    );
+    return { allowed: false, retryAfterSec: 60, unavailable: true };
+  }
   if (!normalizedKey) {
     return { allowed: false, retryAfterSec: 60, unavailable: true };
   }
@@ -376,11 +402,35 @@ export function safeSecretCompare(input: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+function extractSingleHost(rawHost: string | undefined): string {
+  if (!rawHost) return '';
+  return rawHost.split(',')[0].trim().toLowerCase();
+}
+
+function extractHostnameWithoutPort(hostHeader: string): string {
+  if (!hostHeader) return '';
+  if (hostHeader.startsWith('[')) {
+    const closeIdx = hostHeader.indexOf(']');
+    return closeIdx > 0 ? hostHeader.slice(0, closeIdx + 1).toLowerCase() : hostHeader.toLowerCase();
+  }
+  return hostHeader.replace(/:\d+$/, '').toLowerCase();
+}
+
 export function buildCookieAttributes(req: ApiRequest, maxAgeSeconds: number): string {
-  const isHttps =
-    process.env.NODE_ENV === 'production' ||
-    process.env.VERCEL === '1' ||
-    getHeader(req, 'x-forwarded-proto') === 'https';
+  const forwardedProto = getHeader(req, 'x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  const host = extractSingleHost(getHeader(req, 'x-forwarded-host') || getHeader(req, 'host'));
+  const hostname = extractHostnameWithoutPort(host);
+  const isLocalHost = isLoopbackHostname(hostname);
+  const originLower = getHeader(req, 'origin')?.trim().toLowerCase() || '';
+
+  let isHttps: boolean;
+  if (forwardedProto === 'https' || originLower.startsWith('https://')) {
+    isHttps = true;
+  } else if (forwardedProto === 'http' || originLower.startsWith('http://') || isLocalHost) {
+    isHttps = false;
+  } else {
+    isHttps = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  }
 
   return isHttps
     ? `HttpOnly; Path=/; Max-Age=${maxAgeSeconds}; Secure; SameSite=None; Partitioned`
@@ -397,20 +447,51 @@ export function verifyCsrfProtection(req: ApiRequest): boolean {
     return true;
   }
 
-  const xRequestedWith = getHeader(req, 'x-requested-with');
+  const secFetchSite = getHeader(req, 'sec-fetch-site')?.trim().toLowerCase();
+  if (secFetchSite !== undefined && secFetchSite !== 'same-origin') {
+    return false;
+  }
+
+  const host = extractSingleHost(getHeader(req, 'x-forwarded-host') || getHeader(req, 'host'));
+  const origin = getHeader(req, 'origin')?.trim();
+  const referer = getHeader(req, 'referer')?.trim();
+
+  let hasMatchedOrigin = false;
+  if (origin) {
+    if (origin.toLowerCase() === 'null') {
+      return false;
+    }
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (host) {
+        if (originHost !== host) return false;
+        hasMatchedOrigin = true;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  let hasMatchedReferer = false;
+  if (referer) {
+    try {
+      const refererHost = new URL(referer).host.toLowerCase();
+      if (host) {
+        if (refererHost !== host) return false;
+        hasMatchedReferer = true;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  const xRequestedWith = getHeader(req, 'x-requested-with')?.trim();
   if (xRequestedWith === 'XMLHttpRequest') {
     return true;
   }
 
-  const origin = getHeader(req, 'origin');
-  const host = getHeader(req, 'x-forwarded-host') || getHeader(req, 'host');
-  if (origin && host) {
-    try {
-      const originHost = new URL(origin).host;
-      if (originHost === host) return true;
-    } catch {
-      return false;
-    }
+  if (hasMatchedOrigin || (!origin && hasMatchedReferer)) {
+    return true;
   }
 
   return false;
@@ -432,28 +513,6 @@ const STRICT_PLACEHOLDER_MARKERS = [
   'example.org',
   'example.net',
   'example.invalid',
-];
-
-const STRICT_PREVIEW_HOST_SUFFIXES = [
-  '.vercel.app',
-  '.vercel.dev',
-  '.now.sh',
-  '.run.app',
-  '.netlify.app',
-  '.netlify.com',
-  '.pages.dev',
-  '.web.app',
-  '.firebaseapp.com',
-  '.herokuapp.com',
-  '.onrender.com',
-  '.railway.app',
-  '.fly.dev',
-  '.workers.dev',
-  '.ngrok.io',
-  '.ngrok-free.app',
-  '.trycloudflare.com',
-  '.loca.lt',
-  '.github.io',
 ];
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -501,14 +560,6 @@ function parseTrustedOriginCandidate(rawCandidate: string, isProduction: boolean
     return null;
   }
 
-  if (
-    STRICT_PREVIEW_HOST_SUFFIXES.some(
-      (suffix) => hostname === suffix.slice(1) || hostname.endsWith(suffix),
-    )
-  ) {
-    return null;
-  }
-
   return parsed.origin.toLowerCase();
 }
 
@@ -529,6 +580,9 @@ export function getTrustedBookingOrigins(): Set<string> {
   if (process.env.VITE_SITE_URL?.trim()) {
     candidates.push(process.env.VITE_SITE_URL);
   }
+  if (process.env.APP_URL?.trim()) {
+    candidates.push(process.env.APP_URL);
+  }
 
   const origins = new Set<string>();
   for (const candidate of candidates) {
@@ -546,58 +600,110 @@ export function verifyStrictBookingCsrf(req: ApiRequest): boolean {
     return true;
   }
 
-  const trustedOrigins = getTrustedBookingOrigins();
-  if (trustedOrigins.size === 0) {
-    return false;
-  }
-
   const secFetchSite = getHeader(req, 'sec-fetch-site')?.trim().toLowerCase();
   if (secFetchSite !== undefined && secFetchSite !== 'same-origin') {
     return false;
   }
 
+  const xRequestedWith = getHeader(req, 'x-requested-with')?.trim();
+  const host = extractSingleHost(getHeader(req, 'x-forwarded-host') || getHeader(req, 'host'));
   const originHeader = getHeader(req, 'origin')?.trim();
   const refererHeader = getHeader(req, 'referer')?.trim();
 
+  if (originHeader && originHeader.toLowerCase() === 'null') {
+    return false;
+  }
+
+  let parsedOrigin: URL | null = null;
   if (originHeader) {
-    if (originHeader.toLowerCase() === 'null') {
-      return false;
-    }
-    let parsedOrigin: URL;
     try {
       parsedOrigin = new URL(originHeader);
     } catch {
       return false;
     }
-    const normalizedOrigin = parsedOrigin.origin.toLowerCase();
-    if (normalizedOrigin !== originHeader.toLowerCase() || !trustedOrigins.has(normalizedOrigin)) {
+    if (parsedOrigin.origin.toLowerCase() !== originHeader.toLowerCase()) {
       return false;
     }
-
-    if (refererHeader) {
-      try {
-        const refererOrigin = new URL(refererHeader).origin.toLowerCase();
-        if (!trustedOrigins.has(refererOrigin)) {
-          return false;
-        }
-      } catch {
-        return false;
-      }
-    }
-
-    return true;
   }
 
+  let parsedReferer: URL | null = null;
   if (refererHeader) {
     try {
-      const refererOrigin = new URL(refererHeader).origin.toLowerCase();
-      return trustedOrigins.has(refererOrigin);
+      parsedReferer = new URL(refererHeader);
     } catch {
       return false;
     }
   }
 
-  return false;
+  const trustedOrigins = getTrustedBookingOrigins();
+  if (trustedOrigins.size > 0) {
+    if (parsedOrigin) {
+      const normalizedOrigin = parsedOrigin.origin.toLowerCase();
+      if (!trustedOrigins.has(normalizedOrigin)) {
+        return false;
+      }
+      if (host && parsedOrigin.host.toLowerCase() !== host) {
+        return false;
+      }
+      if (parsedReferer && !trustedOrigins.has(parsedReferer.origin.toLowerCase())) {
+        return false;
+      }
+      return true;
+    }
+
+    if (parsedReferer) {
+      const normalizedRefererOrigin = parsedReferer.origin.toLowerCase();
+      if (!trustedOrigins.has(normalizedRefererOrigin)) {
+        return false;
+      }
+      if (host && parsedReferer.host.toLowerCase() !== host) {
+        return false;
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  // Fallback when ALLOWED_ORIGINS / SITE_URL / VITE_SITE_URL / APP_URL are not configured:
+  // enforce strict same-origin proof (explicit Fetch/XHR proof + exact Origin/Referer == Host).
+  if (secFetchSite !== 'same-origin' && xRequestedWith !== 'XMLHttpRequest') {
+    return false;
+  }
+
+  if (!host || host.includes('*')) {
+    return false;
+  }
+
+  const hostname = extractHostnameWithoutPort(host);
+  if (
+    !hostname ||
+    STRICT_PLACEHOLDER_MARKERS.some((marker) => hostname.includes(marker))
+  ) {
+    return false;
+  }
+
+  const isLoopback = isLoopbackHostname(hostname);
+  const sourceUrl = parsedOrigin || parsedReferer;
+  if (!sourceUrl) {
+    return false;
+  }
+
+  if (sourceUrl.protocol !== 'https:' && !(sourceUrl.protocol === 'http:' && isLoopback)) {
+    return false;
+  }
+
+  if (sourceUrl.host.toLowerCase() !== host) {
+    return false;
+  }
+
+  if (parsedOrigin && parsedReferer) {
+    if (parsedOrigin.origin.toLowerCase() !== parsedReferer.origin.toLowerCase()) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 export function extractBearerToken(req: ApiRequest): string | null {

@@ -1,13 +1,6 @@
-import type { ApiRequest, ApiResponse } from '../src/server/http.ts';
+import { type ApiRequest, type ApiResponse } from '../src/server/http.ts';
+import { handleHealthCheck } from '../src/server/healthHandler.ts';
 
-export default function handler(req: ApiRequest, res: ApiResponse) {
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-  if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
-  return res.json({
-    status: 'ok',
-    service: 'karya-morocco-spa',
-    timestamp: new Date().toISOString(),
-  });
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  return handleHealthCheck(req, res);
 }

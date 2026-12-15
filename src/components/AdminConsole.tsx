@@ -151,6 +151,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   const [loggingOut, setLoggingOut] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
   const [receiptLoadingId, setReceiptLoadingId] = useState<string | null>(null);
+  const [bookingsLimit, setBookingsLimit] = useState(200);
+  const [payoutsLimit, setPayoutsLimit] = useState(200);
+  const [loadingMoreBookings, setLoadingMoreBookings] = useState(false);
+  const [loadingMorePayouts, setLoadingMorePayouts] = useState(false);
+  const [dashboardPagination, setDashboardPagination] = useState<{
+    bookingsTotal: number;
+    bookingsHasMore: boolean;
+    payoutsTotal: number;
+    payoutsHasMore: boolean;
+  } | null>(null);
   const [operationalMetrics, setOperationalMetrics] = useState<{
     pending_receipts_over_15m: number;
     pending_actions_over_30m: number;
@@ -179,7 +189,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
   const payoutModalRef = useRef<HTMLDivElement | null>(null);
   const payoutCloseRef = useRef<HTMLButtonElement | null>(null);
 
-  const loadAdminData = async (silent = false) => {
+  const loadAdminData = async (
+    silent = false,
+    overrideBookingsLimit = bookingsLimit,
+    overridePayoutsLimit = payoutsLimit,
+  ) => {
     if (silent) {
       setRefreshing(true);
     } else {
@@ -196,10 +210,34 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       }
 
       setAuthorized(true);
-      const payload = await adminFetchJson<Record<string, unknown>>('/api/admin/dashboard');
+      const query = new URLSearchParams({
+        bookingsLimit: String(overrideBookingsLimit),
+        payoutsLimit: String(overridePayoutsLimit),
+      });
+      const payload = await adminFetchJson<Record<string, unknown>>(
+        `/api/admin/dashboard?${query.toString()}`,
+      );
 
       setBookings(((payload.bookings as AgencyBookingRecord[]) || []) as AgencyBookingRecord[]);
       setPayouts(((payload.payouts as PayoutRecord[]) || []) as PayoutRecord[]);
+      const pagination = payload.pagination as
+        | {
+            bookingsTotal?: number;
+            bookingsHasMore?: boolean;
+            payoutsTotal?: number;
+            payoutsHasMore?: boolean;
+          }
+        | undefined;
+      setDashboardPagination(
+        pagination
+          ? {
+              bookingsTotal: Number(pagination.bookingsTotal ?? 0),
+              bookingsHasMore: Boolean(pagination.bookingsHasMore),
+              payoutsTotal: Number(pagination.payoutsTotal ?? 0),
+              payoutsHasMore: Boolean(pagination.payoutsHasMore),
+            }
+          : null,
+      );
       setPlatformBanks(((payload.platform_banks as PlatformBank[]) || []) as PlatformBank[]);
       setAgencies(((payload.agencies as AgencyProfile[]) || []) as AgencyProfile[]);
       setAvailableCars(
@@ -234,6 +272,92 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  };
+
+  const handleLoadMoreBookings = async () => {
+    if (loadingMoreBookings || !dashboardPagination?.bookingsHasMore) return;
+    setLoadingMoreBookings(true);
+    setErrorMsg(null);
+    try {
+      if (bookingsLimit < 500) {
+        const nextLimit = Math.min(500, bookingsLimit + 200);
+        setBookingsLimit(nextLimit);
+        await loadAdminData(true, nextLimit, payoutsLimit);
+      } else {
+        const query = new URLSearchParams({
+          bookingsOffset: String(bookings.length),
+          bookingsLimit: '500',
+          payoutsLimit: '1',
+        });
+        const payload = await adminFetchJson<Record<string, unknown>>(
+          `/api/admin/dashboard?${query.toString()}`,
+        );
+        const extra = ((payload.bookings as AgencyBookingRecord[]) || []) as AgencyBookingRecord[];
+        const pagination = payload.pagination as
+          | { bookingsTotal?: number; bookingsHasMore?: boolean }
+          | undefined;
+        setBookings((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...extra.filter((item) => !seen.has(item.id))];
+        });
+        setDashboardPagination((prev) =>
+          prev
+            ? {
+                ...prev,
+                bookingsTotal: Number(pagination?.bookingsTotal ?? prev.bookingsTotal),
+                bookingsHasMore: Boolean(pagination?.bookingsHasMore),
+              }
+            : prev,
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل المزيد من الحجوزات.');
+    } finally {
+      setLoadingMoreBookings(false);
+    }
+  };
+
+  const handleLoadMorePayouts = async () => {
+    if (loadingMorePayouts || !dashboardPagination?.payoutsHasMore) return;
+    setLoadingMorePayouts(true);
+    setErrorMsg(null);
+    try {
+      if (payoutsLimit < 500) {
+        const nextLimit = Math.min(500, payoutsLimit + 200);
+        setPayoutsLimit(nextLimit);
+        await loadAdminData(true, bookingsLimit, nextLimit);
+      } else {
+        const query = new URLSearchParams({
+          bookingsLimit: '1',
+          payoutsOffset: String(payouts.length),
+          payoutsLimit: '500',
+        });
+        const payload = await adminFetchJson<Record<string, unknown>>(
+          `/api/admin/dashboard?${query.toString()}`,
+        );
+        const extra = ((payload.payouts as PayoutRecord[]) || []) as PayoutRecord[];
+        const pagination = payload.pagination as
+          | { payoutsTotal?: number; payoutsHasMore?: boolean }
+          | undefined;
+        setPayouts((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...extra.filter((item) => !seen.has(item.id))];
+        });
+        setDashboardPagination((prev) =>
+          prev
+            ? {
+                ...prev,
+                payoutsTotal: Number(pagination?.payoutsTotal ?? prev.payoutsTotal),
+                payoutsHasMore: Boolean(pagination?.payoutsHasMore),
+              }
+            : prev,
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل المزيد من طلبات التحويل.');
+    } finally {
+      setLoadingMorePayouts(false);
     }
   };
 
@@ -1765,6 +1889,22 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
               </div>
             )}
           </div>
+          {dashboardPagination?.bookingsHasMore && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-surface)] px-4 py-3 text-xs">
+              <span className="text-[var(--karya-text-muted)]">
+                يعرض حالياً {bookings.length} من أصل {dashboardPagination.bookingsTotal} حجز.
+              </span>
+              <button
+                type="button"
+                disabled={loadingMoreBookings}
+                onClick={handleLoadMoreBookings}
+                className="min-h-[38px] rounded-lg bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] disabled:opacity-60 text-white px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                {loadingMoreBookings && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>عرض المزيد من الحجوزات</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1917,6 +2057,22 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
               </div>
             )}
           </div>
+          {dashboardPagination?.payoutsHasMore && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-surface)] px-4 py-3 text-xs">
+              <span className="text-[var(--karya-text-muted)]">
+                يعرض حالياً {payouts.length} من أصل {dashboardPagination.payoutsTotal} طلب تحويل.
+              </span>
+              <button
+                type="button"
+                disabled={loadingMorePayouts}
+                onClick={handleLoadMorePayouts}
+                className="min-h-[38px] rounded-lg bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] disabled:opacity-60 text-white px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                {loadingMorePayouts && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>عرض المزيد من طلبات التحويل</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 

@@ -22,9 +22,10 @@
 
 ```text
 supabase/
-├── migrations/         # سجل تغييرات PostgreSQL بصيغة Append-Only (0001–0023)
-├── seed.sql            # بيانات مرجعية أساسية للتطوير والاختبار المحلي (لا يُشغّل على الإنتاج)
-└── test/               # ملفات اختبارات SQL المرقّمة (01–14 مع تكرار 03_) + سكربتات التزامن
+├── migrations/         # سجل تغييرات PostgreSQL (0001–0026)
+├── seed.sql            # بيانات مرجعية آمنة للإنتاج فقط (cities, platform_settings, car_catalog) دون أي بنوك وهمية
+├── seed.dev.sql        # بيانات بنوك تجريبية للتطوير المحلي فقط (ممنوع تشغيله على الإنتاج)
+└── test/               # ملفات اختبارات SQL المرقّمة (01–15 مع تكرار 03_) + سكربتات التزامن
 ```
 
 ### تنفيذ الترحيلات واختبارات `SQL` محلياً (على بيئة معزولة)
@@ -32,20 +33,21 @@ supabase/
 للتأكد من سلامة المخطط واختبارات `SQL` محلياً باستخدام `PostgreSQL` معزولة و`psql`:
 
 1. أنشئ قاعدة بيانات نظيفة محلياً.
-2. طبّق الترحيلات بالترتيب المتسلسل من `0001` إلى `0023`:
+2. طبّق الترحيلات بالترتيب المتسلسل من `0001` إلى `0026`:
    ```bash
    for f in supabase/migrations/*.sql; do psql "postgresql://..." -f "$f"; done
    ```
-3. شغّل اختبارات `SQL` في مجلد `supabase/test/` تباعاً لاجتياز قيود `RLS` ودورة الحياة والمال:
+3. لتجربة الحسابات البنكية الوهمية محلياً فقط، يمكن تشغيل `supabase/seed.dev.sql` (ممنوع في الإنتاج).
+4. شغّل اختبارات `SQL` في مجلد `supabase/test/` تباعاً لاجتياز قيود `RLS` ودورة الحياة والمال:
    ```bash
    for f in supabase/test/*.sql; do psql "postgresql://..." -f "$f"; done
    ```
-4. لتشغيل اختبارات التزامن للإرسال الذري:
+5. لتشغيل اختبارات التزامن للإرسال الذري:
    ```bash
    bash supabase/test/run_receipt_concurrency.sh
    ```
 
-> **تحذير صارم:** لا تشغّل هذه الأوامر أو ملفات `seed.sql` أو اختبارات `test/` على قاعدة بيانات `Production` الحية.
+> **تحذير صارم:** لا تشغّل `seed.dev.sql` أو اختبارات `test/` على قاعدة بيانات `Production` الحية. أما `seed.sql` فتقتصر على البيانات المرجعية الآمنة فقط (`cities`، `platform_settings`، `car_catalog`).
 
 ---
 
@@ -61,7 +63,7 @@ supabase/
 
 ### 3.2 قناة البث اللحظي (`Realtime`)
 
-يستخدم النظام قناة `karya:booking-events` لبث تحديثات الحجز (عبر مشغل قاعدة البيانات `trg_bookings_broadcast_event`) دون تمرير بيانات شخصية (`PII`). Realtime للإشعار بالتحديث وليس مصدراً نهائياً للحقيقة.
+يستخدم النظام قناة `karya:booking-events` (`broadcast`, الحدث `booking_updated`) لبث تحديثات الحجز (عبر مشغل قاعدة البيانات `trg_bookings_broadcast_event`) دون تمرير بيانات شخصية (`PII`). تُدار القناة في الواجهة عبر موزع مرجعي موحد في `src/lib/useKaryaRealtimeSync.ts` (`config: { broadcast: { self: false, ack: false } }`) مع تنظيف تلقائي عند `CHANNEL_ERROR`/`TIMED_OUT` ومنع تداخل الطلبات، وتبقى Realtime إشعاراً بالتحديث لا مصدراً للحقيقة.
 
 ---
 
@@ -124,13 +126,32 @@ openssl rand -hex 32
 
 ## 7. نقاط API وجدولة `Cron`
 
-- مسارات الخادم في `api/` تشمل الفحص الصحي، إدارة الوصولات والإرسال الذري، بطاقة الحجز الموثّقة (`/api/bookings/voucher`)، وأدوات الإدارة والوكالات.
+- مسارات الخادم في `api/` تشمل الفحص الصحي والجاهزية غير الحساسة (`/api/health` و`/api/health?check=db`)، إدارة الوصولات والإرسال الذري، إنشاء وتتبع الحجز خادمياً، بطاقة الحجز الموثّقة (`/api/bookings/voucher`)، وأدوات الإدارة والوكالات.
 - مسار الجدولة في `vercel.json`:
   ```text
   Path: /api/cron/expire-bookings
   Schedule: */10 * * * *
   ```
-  يجب التحقق من خطة Vercel ودعمها للتردد المذكور، والتأكد من إرسال المجدول الخارجي لـ `Authorization: Bearer <CRON_SECRET>`.
+- **الجدولة البديلة في الخادم المستقل (`server.ts`):** عند التشغيل خارج Vercel (`VERCEL !== '1'` وما لم يُضبط `DISABLE_INTERNAL_CRON=true`)، يفعّل `server.ts` مجدولاً خفيفاً عبر `startInternalMaintenanceScheduler()` كل `10` دقائق مع قفل منع التداخل و`.unref()` لتشغيل `expire_stale_pending_bookings` و`auto_complete_returned_bookings`.
+
+---
+
+## 7.1 عقود مراجعة الترحيلات المثبتة قبل ربط القاعدة الجديدة (المرحلة 4)
+
+1. **`0020_enforce_payment_transfer_data.sql`:** تغليفها بـ `BEGIN;`/`COMMIT;`، ضبط `SET search_path = pg_catalog, public`، وإزالة منح `anon` الواسع بعد نقل إرسال الوصل للخادم.
+2. **`0021_atomic_payment_receipt_submission.sql`:** تنظيف/إسقاط التوقيع المهجور `public.submit_payment_receipt` بدلاً من إبقائه معلّقاً بعد التحقق من الانتقال الكامل إلى `submit_payment_receipt_atomic`.
+3. **`0024_handover_protocol_support.sql`:** إضافة `BEGIN;`/`COMMIT;`، تصحيح الخطأ `a.is_verified` ليصبح `(a.verification_status = 'verified')`، وضبط `SET search_path = pg_catalog, public`.
+4. **`0023` + `0024` + `0025` (`get_booking_voucher_for_customer_v1`):** استعادة شرط الحماية المسبق المفقود في `0024` و`0025`:
+   `IF v_clean_hash = '' AND LENGTH(v_clean_phone) < 8 THEN RAISE EXCEPTION ... END IF;`.
+5. **إغلاق صلاحيات `anon` المباشرة لدوال العملاء المنقولة للخادم:** سحب `EXECUTE` من `PUBLIC, anon, authenticated` وحصره في `service_role` لكل من:
+   - `public.create_booking(UUID, TEXT, TEXT, TEXT, INTEGER, TIMESTAMPTZ, UUID, TEXT, TEXT, TEXT, DATE, TEXT, TEXT)`
+   - `public.cancel_pending_booking(UUID, TEXT)`
+   - `public.get_customer_booking_by_phone(TEXT, TEXT)`
+   - `public.get_customer_bookings_by_token(TEXT)`
+   - `public.request_full_refund(UUID, TEXT, TEXT, TEXT, TEXT, TEXT)`
+   - `public.submit_booking_review(UUID, TEXT, TEXT, INTEGER, TEXT)`
+   - `public.submit_booking_complaint(UUID, TEXT, TEXT, TEXT, TEXT, TEXT)`
+   *(مع الإبقاء على `get_platform_settings()` و`get_nearby_cars(...)` فقط متاحةً للقراءة العامة وفق المسموح).*
 
 ---
 

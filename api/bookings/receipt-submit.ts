@@ -1,6 +1,4 @@
-import type { ApiRequest, ApiResponse } from '../../src/server/http.ts';
+import { withApiErrorGuard } from '../../src/server/http.ts';
 import { handleReceiptSubmit } from '../../src/server/bookingHandlers.ts';
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
-  return handleReceiptSubmit(req, res);
-}
+export default withApiErrorGuard(handleReceiptSubmit);

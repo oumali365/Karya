@@ -90,26 +90,6 @@ function setupSupabaseMocks() {
     if (fnName === 'get_platform_settings') {
       return { data: null, error: null };
     }
-    if (fnName === 'create_booking') {
-      return {
-        data: [
-          {
-            booking_id: BOOKING_ID,
-            booking_code: BOOKING_CODE,
-            total_amount: 750,
-            commission_amount: 75,
-            agency_payout_amount: 675,
-            deposit_amount: 0,
-            min_license_years_required: 2,
-            bank_code: 'CIH',
-            bank_holder_name: 'Karya SARL',
-            bank_rib: '230780000123456789',
-            customer_access_token: ACCESS_TOKEN,
-          },
-        ],
-        error: null,
-      };
-    }
     throw new Error(`Unexpected direct browser RPC: ${fnName}`);
   });
 
@@ -186,6 +166,28 @@ describe('BookingModal Batch B UI Flow — Bearer Token & Server Receipt Submit'
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       fetchCalls.push({ url, headers, body });
 
+      if (url === '/api/bookings/create') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            booking: {
+              booking_id: BOOKING_ID,
+              booking_code: BOOKING_CODE,
+              total_amount: 750,
+              commission_amount: 75,
+              agency_payout_amount: 675,
+              deposit_amount: 0,
+              min_license_years_required: 2,
+              bank_code: 'CIH',
+              bank_holder_name: 'Karya SARL',
+              bank_rib: '230780000123456789',
+              customer_access_token: ACCESS_TOKEN,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
       if (url === '/api/bookings/receipt-upload') {
         return new Response(
           JSON.stringify({
@@ -222,20 +224,111 @@ describe('BookingModal Batch B UI Flow — Bearer Token & Server Receipt Submit'
       expect(screen.getAllByText(/تم استلام طلب الحجز بنجاح/i).length).toBeGreaterThan(0);
     });
 
-    // Browser MUST NOT call submit_payment_receipt RPC directly
+    // Browser MUST NOT call create_booking or submit_payment_receipt RPC directly
     const rpcNames = mockRpc.mock.calls.map((c) => c[0]);
-    expect(rpcNames).toContain('create_booking');
+    expect(rpcNames).not.toContain('create_booking');
     expect(rpcNames).not.toContain('submit_payment_receipt');
 
-    expect(fetchCalls).toHaveLength(2);
-    expect(fetchCalls[0].url).toBe('/api/bookings/receipt-upload');
-    expect(fetchCalls[0].headers.Authorization).toBe(`Bearer ${ACCESS_TOKEN}`);
-    expect(fetchCalls[0].body.customer_access_token).toBeUndefined();
+    expect(fetchCalls).toHaveLength(3);
+    expect(fetchCalls[0].url).toBe('/api/bookings/create');
+    expect(fetchCalls[0].headers['X-Requested-With']).toBe('XMLHttpRequest');
 
-    expect(fetchCalls[1].url).toBe('/api/bookings/receipt-submit');
+    expect(fetchCalls[1].url).toBe('/api/bookings/receipt-upload');
     expect(fetchCalls[1].headers.Authorization).toBe(`Bearer ${ACCESS_TOKEN}`);
+    expect(fetchCalls[1].headers['X-Requested-With']).toBe('XMLHttpRequest');
     expect(fetchCalls[1].body.customer_access_token).toBeUndefined();
-    expect(fetchCalls[1].body.receiptUrl).toBe(serverPath);
+
+    expect(fetchCalls[2].url).toBe('/api/bookings/receipt-submit');
+    expect(fetchCalls[2].headers.Authorization).toBe(`Bearer ${ACCESS_TOKEN}`);
+    expect(fetchCalls[2].headers['X-Requested-With']).toBe('XMLHttpRequest');
+    expect(fetchCalls[2].body.customer_access_token).toBeUndefined();
+    expect(fetchCalls[2].body.receiptUrl).toBe(serverPath);
+  });
+
+  it('cancels pending draft via /api/bookings/cancel-draft with Bearer token and never queries bookings table directly', async () => {
+    const fetchCalls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const onClose = vi.fn();
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = (init?.headers || {}) as Record<string, string>;
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      fetchCalls.push({ url, headers, body });
+
+      if (url === '/api/bookings/create') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            booking: {
+              booking_id: BOOKING_ID,
+              booking_code: BOOKING_CODE,
+              total_amount: 750,
+              commission_amount: 75,
+              agency_payout_amount: 675,
+              deposit_amount: 0,
+              min_license_years_required: 2,
+              bank_code: 'CIH',
+              bank_holder_name: 'Karya SARL',
+              bank_rib: '230780000123456789',
+              customer_access_token: ACCESS_TOKEN,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url === '/api/bookings/cancel-draft') {
+        return new Response(
+          JSON.stringify({ ok: true, cancelled: true, bookingId: BOOKING_ID, bookingCode: BOOKING_CODE }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    render(
+      <BookingModal
+        car={TEST_CAR}
+        onClose={onClose}
+        onBookingCompleted={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mockFrom).toHaveBeenCalledWith('platform_banks');
+    });
+
+    fireEvent.change(screen.getByLabelText(/الاسم الكامل/i), { target: { value: 'سعيد العلمي' } });
+    fireEvent.change(screen.getByLabelText(/رقم البطاقة الوطنية/i), { target: { value: 'AB123456' } });
+    fireEvent.change(screen.getByLabelText(/رقم الهاتف/i), { target: { value: '0661001122' } });
+    fireEvent.change(screen.getByLabelText(/رقم رخصة السياقة/i), { target: { value: '14/99881' } });
+    fireEvent.change(screen.getByLabelText(/تاريخ إصدار الرخصة/i), { target: { value: '2020-01-15' } });
+    fireEvent.change(screen.getByLabelText(/عنوان الاستلام/i), { target: { value: 'الدار البيضاء' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /متابعة للدفع/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/مرجع التحويل/i)).toBeTruthy();
+    });
+
+    const closeBtn = screen.getByRole('button', { name: /إغلاق نافذة الحجز/i });
+    fireEvent.click(closeBtn);
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    expect(mockFrom).not.toHaveBeenCalledWith('bookings');
+    expect(mockRpc.mock.calls.map((c) => c[0])).not.toContain('cancel_pending_booking');
+    expect(fetchCalls).toHaveLength(2);
+    expect(fetchCalls[0].url).toBe('/api/bookings/create');
+    expect(fetchCalls[1].url).toBe('/api/bookings/cancel-draft');
+    expect(fetchCalls[1].headers.Authorization).toBe(`Bearer ${ACCESS_TOKEN}`);
+    expect(fetchCalls[1].headers['X-Requested-With']).toBe('XMLHttpRequest');
+    expect(fetchCalls[1].body).toEqual({
+      bookingId: BOOKING_ID,
+      bookingCode: BOOKING_CODE,
+    });
   });
 
   it('handles 401, 403, 409, and 503 responses safely without exposing sensitive booking details or auto-retrying', async () => {
@@ -268,6 +361,27 @@ describe('BookingModal Batch B UI Flow — Bearer Token & Server Receipt Submit'
 
       const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url === '/api/bookings/create') {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              booking: {
+                booking_id: BOOKING_ID,
+                booking_code: BOOKING_CODE,
+                total_amount: 750,
+                commission_amount: 75,
+                agency_payout_amount: 675,
+                deposit_amount: 0,
+                min_license_years_required: 2,
+                bank_code: 'CIH',
+                bank_holder_name: 'Karya SARL',
+                bank_rib: '230780000123456789',
+                customer_access_token: ACCESS_TOKEN,
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (url === '/api/bookings/receipt-upload') {
           return new Response(
             JSON.stringify({ ok: false, error: testCase.serverError }),
@@ -289,7 +403,10 @@ describe('BookingModal Batch B UI Flow — Bearer Token & Server Receipt Submit'
         expect(alertEl.textContent).not.toContain('customer_access_token_hash');
       });
 
-      expect(fetchMock).toHaveBeenCalledTimes(1); // No automatic retry
+      const receiptUploadCalls = fetchMock.mock.calls.filter(
+        (c) => String(c[0]) === '/api/bookings/receipt-upload',
+      );
+      expect(receiptUploadCalls).toHaveLength(1); // No automatic retry
       cleanup();
     }
   });

@@ -439,9 +439,43 @@ export async function handleAdminDashboard(req: ApiRequest, res: ApiResponse) {
     });
   }
 
+  const parseBoundedInt = (
+    raw: string | undefined,
+    fallback: number,
+    min: number,
+    max: number,
+  ): number => {
+    if (!raw) return fallback;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.min(max, Math.max(min, parsed));
+  };
+
+  const bookingsLimit = parseBoundedInt(getQueryParam(req, 'bookingsLimit'), 200, 1, 500);
+  const bookingsOffset = parseBoundedInt(getQueryParam(req, 'bookingsOffset'), 0, 0, 100_000);
+  const payoutsLimit = parseBoundedInt(getQueryParam(req, 'payoutsLimit'), 200, 1, 500);
+  const payoutsOffset = parseBoundedInt(getQueryParam(req, 'payoutsOffset'), 0, 0, 100_000);
+
   const payload = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  const allBookings = Array.isArray(payload.bookings) ? payload.bookings : [];
+  const allPayouts = Array.isArray(payload.payouts) ? payload.payouts : [];
+  const pagedBookings = allBookings.slice(bookingsOffset, bookingsOffset + bookingsLimit);
+  const pagedPayouts = allPayouts.slice(payoutsOffset, payoutsOffset + payoutsLimit);
+
   return res.json({
     ...payload,
+    bookings: pagedBookings,
+    payouts: pagedPayouts,
+    pagination: {
+      bookingsTotal: allBookings.length,
+      bookingsOffset,
+      bookingsLimit,
+      bookingsHasMore: bookingsOffset + pagedBookings.length < allBookings.length,
+      payoutsTotal: allPayouts.length,
+      payoutsOffset,
+      payoutsLimit,
+      payoutsHasMore: payoutsOffset + pagedPayouts.length < allPayouts.length,
+    },
     platform_banks: !banksRes.error && Array.isArray(banksRes.data) ? banksRes.data : [],
     operational_metrics: !metricsRes.error ? metricsRes.data : null,
     correlationId,

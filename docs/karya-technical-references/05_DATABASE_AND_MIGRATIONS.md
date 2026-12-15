@@ -119,7 +119,7 @@ flowchart TB
 - يرتبط الحجز بالسيارة والوكالة، وتُحفظ انتقالات الحالة في `booking_status_history`.
 - ترتبط الشكاوى والتقييمات بالحجوزات والوكالات، وتُسجّل الأحداث الحساسة في `audit_logs`.
 - تخزّن الجلسات بصمات الرموز (`token_hash`) لا الرمز الخام.
-- يجهز `supabase/seed.sql` بيانات مرجعية للتطوير والاختبار فقط؛ ولا يُستخدم على قاعدة `Production`.
+- يقتصر `supabase/seed.sql` على البيانات المرجعية الآمنة للإنتاج (`cities`، `platform_settings`، `car_catalog`) دون أي حسابات بنكية وهمية؛ وتُعزل حسابات البنوك التجريبية للتطوير المحلي في `supabase/seed.dev.sql`.
 
 ---
 
@@ -228,6 +228,30 @@ flowchart TB
 4. التحقق من إعدادات `Storage` والروابط الموقعة و`Cron`.
 5. بدء كل فحص حي بالقراءة فقط (`Read-only Preflight`) دون اختبارات كتابية على البيانات الحية.
 
+## 9. عقود مراجعة وتصحيح الترحيلات قبل ربط القاعدة الجديدة (Phase 4 Contract Lock)
+
+تم تثبيت البنود الإلزامية التالية قبل إعادة صياغة/تطبيق الترحيلات على قاعدة بيانات Supabase الجديدة في المرحلة الرابعة:
+
+1. **سلامة المعاملات و`search_path` (`0020` و`0024`):**
+   - تغليف `0020_enforce_payment_transfer_data.sql` و`0024_handover_protocol_support.sql` بكتل `BEGIN;` / `COMMIT;` الصريحة.
+   - توحيد `SET search_path = pg_catalog, public` في الدوال الحساسة.
+2. **إصلاح عمود التحقق المكسور في `0024_handover_protocol_support.sql`:**
+   - استبدال المرجع غير الموجود `a.is_verified` بالتعبير الصحيح `(a.verification_status = 'verified')` حتى لا يفشل تنفيذ الترحيل `0024` على قاعدة نظيفة قبل وصول `0025`.
+3. **استعادة شرط التحقق المسبق في `get_booking_voucher_for_customer_v1` (`0023` -> `0024`/`0025`):**
+   - إعادة تثبيت الحارس الصريح: `IF v_clean_hash = '' AND LENGTH(v_clean_phone) < 8 THEN RAISE EXCEPTION ... END IF;` الذي فُقد أثناء إعادة تعريف الدالة في `0024` و`0025`.
+4. **تنظيف الدالة المهجورة `submit_payment_receipt` (`0020` / `0021`):**
+   - إزالة منح `anon`/`authenticated` في `0020` وإسقاط الدالة المهجورة نظيفاً في `0021` (أو عبر ترحيل التوحيد النظيف للقاعدة الجديدة) للاعتماد الحصري على `submit_payment_receipt_atomic`.
+5. **حصر دوال العملاء المنقولة للخادم في `service_role` فقط:**
+   - سحب `EXECUTE` من `PUBLIC, anon, authenticated` ومنحه حصرياً لـ `service_role` على الدوال التالية التي أصبحت تُنفّذ عبر `/api/bookings/*`:
+     - `public.create_booking(UUID, TEXT, TEXT, TEXT, INTEGER, TIMESTAMPTZ, UUID, TEXT, TEXT, TEXT, DATE, TEXT, TEXT)`
+     - `public.cancel_pending_booking(UUID, TEXT)`
+     - `public.get_customer_booking_by_phone(TEXT, TEXT)`
+     - `public.get_customer_bookings_by_token(TEXT)`
+     - `public.request_full_refund(UUID, TEXT, TEXT, TEXT, TEXT, TEXT)`
+     - `public.submit_booking_review(UUID, TEXT, TEXT, INTEGER, TEXT)`
+     - `public.submit_booking_complaint(UUID, TEXT, TEXT, TEXT, TEXT, TEXT)`
+   - مع الإبقاء على `public.get_platform_settings()` و`public.get_nearby_cars(...)` فقط متاحةً للقراءة العامة وفق المسموح.
+
 ## المراجع المرتبطة
 
 - [01 — القواعد الهندسية الأساسية](./01_ENGINEERING_GOLDEN_RULES.md) · [02 — المرجع التقني](./02_TECHNICAL_REFERENCE.md) · [03 — معمارية النظام](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) · [04 — واجهات API](./04_API_REFERENCE.md) · [06 — الأمن](./06_SECURITY_AND_INVARIANTS.md) · [07 — السياسة المالية](./07_FINANCIAL_POLICY.md) · [08 — الجاهزية](./08_BUILD_PHASES_AND_READINESS.md) · [20 — الأدلة والتحقق](./20_ENGINEERING_EVIDENCE_COLLECTION.md).
@@ -236,8 +260,10 @@ flowchart TB
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| `2.16` | `2026-12-15` | تنفيذ الخطوة 1 من المرحلة الرابعة: إصلاح `0020` و`0024` و`0025` وإضافة الترحيل `0026_lockdown_customer_server_rpcs.sql` ومواءمة اختبارات SQL (`05`, `06`, `12`, `15`). |
+| `2.15` | `2026-12-15` | فصل `seed.sql` المرجعي الآمن عن `seed.dev.sql`، وتثبيت عقود إصلاح الترحيلات (`0020–0025`) وإغلاق صلاحيات `anon` للدوال المنقولة للخادم تمهيداً للمرحلة الرابعة. |
 | `2.14` | `2026-12-13` | إعادة سياقة المرجع داخل نطاقه المملوك (SSOT): إزالة قائمة تعريفات مستويات الإثبات المكررة (إلى `20`)، وتجريد النسب والأرقام المالية في `§4.3` للإحالة إلى `07`، وتصحيح تنسيق رابط تشغيل `CI` في `§1.2` مع إبقاء `§5.3` متوافقاً مع إحالات المرجع `20`. |
 | `2.13` | `2026-12-13` | توثيق الترحيلين `0022` و`0023` وتحديث جرد `supabase/test/` مع إبقاء `Production` عند `0001–0020`. |
 | `2.12` | `2026-12-10` | توثيق ترحيل `0021` وعقد الإرسال الذري في المصدر و`CI`. |
 
-**حالة المرجع:** `approved_with_reconciliation_notes` — `v2.14`. الترحيلات `0001–0023` موجودة في المصدر؛ `Production` ما زالت مثبتة عند `0001–0020` وفق آخر دليل حي سابق.
+**حالة المرجع:** `approved_with_reconciliation_notes` — `v2.16`. الترحيلات `0001–0026` منقّحة ومكتملة في المصدر وجاهزة للتطبيق على قاعدة Supabase الجديدة.
