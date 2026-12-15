@@ -122,6 +122,22 @@ BEGIN
     SELECT id INTO v_car_id FROM public.agency_cars WHERE agency_id = v_agency_id LIMIT 1;
     SELECT id INTO v_bank_id FROM public.platform_banks WHERE is_active = true LIMIT 1;
 
+    IF v_bank_id IS NULL THEN
+        INSERT INTO public.platform_banks (
+            code, short_name, display_name_ar, account_holder_name, rib, is_active, sort_order
+        )
+        VALUES (
+            'CI_FIN_TEST',
+            'TEST BANK',
+            'بنك اختبار مالي',
+            'Karya Test',
+            '00000000000000000000000000000000',
+            true,
+            99
+        )
+        RETURNING id INTO v_bank_id;
+    END IF;
+
     -- Insert first booking with transfer reference REF-MOROCCO-7788
     INSERT INTO public.bookings (
         booking_code, agency_id, agency_car_id, customer_name, customer_cin,

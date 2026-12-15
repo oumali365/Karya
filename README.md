@@ -27,8 +27,8 @@ Karya منصة رقمية لربط العملاء بوكالات كراء الس
 **المتطلبات:** Node.js 22.x وnpm.
 
 ```bash
-git clone https://github.com/oumali365/KARYA.V3.git
-cd KARYA.V3
+git clone https://github.com/oumali365/Karya.git
+cd Karya
 npm install
 npm run dev
 ```

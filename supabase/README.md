@@ -79,7 +79,7 @@ supabase/
 
 ## 5. إعداد Vercel وربط GitHub
 
-المستودع: `oumali365/KARYA.V3` | الفرع الرئيسي: `main`.
+المستودع: `oumali365/Karya` | الفرع الرئيسي: `main`.
 
 1. افتح [Vercel New Project](https://vercel.com/new) واستورد المستودع.
 2. اضبط الإعدادات التالية قبل أول نشر:
