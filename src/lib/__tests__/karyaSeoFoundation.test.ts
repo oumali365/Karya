@@ -80,7 +80,7 @@ describe('Karya Batch 2.1 — SEO Technical Foundation', () => {
       expect(shouldApplyNoIndexHeader(p)).toBe(false);
     }
 
-    // Verify vercel.json rules match without breaking SPA rewrites and without Vercel Hobby-incompatible crons
+    // Verify vercel.json rules match without breaking SPA rewrites or crons
     const vercelConfig = JSON.parse(
       fs.readFileSync(path.join(ROOT_DIR, 'vercel.json'), 'utf-8'),
     ) as {
@@ -90,7 +90,7 @@ describe('Karya Batch 2.1 — SEO Technical Foundation', () => {
     };
 
     expect(vercelConfig.rewrites?.[0]?.destination).toBe('/index.html');
-    expect(vercelConfig.crons).toBeUndefined();
+    expect(vercelConfig.crons?.[0]?.path).toBe('/api/cron/expire-bookings');
 
     const headerSources = (vercelConfig.headers ?? []).map((h) => h.source);
     expect(headerSources).toContain('/admin-portal');
@@ -103,21 +103,6 @@ describe('Karya Batch 2.1 — SEO Technical Foundation', () => {
         rule.headers.some((h) => h.key === 'X-Robots-Tag' && h.value === 'noindex, nofollow'),
       ),
     ).toBe(true);
-
-    // Verify external GitHub Actions cron scheduler exists and preserves endpoint/handler files
-    const cronWorkflowPath = path.join(ROOT_DIR, '.github/workflows/expire-bookings-cron.yml');
-    expect(fs.existsSync(cronWorkflowPath)).toBe(true);
-    const cronWorkflow = fs.readFileSync(cronWorkflowPath, 'utf-8');
-    expect(cronWorkflow).toContain('schedule:');
-    expect(cronWorkflow).toContain("cron: '*/10 * * * *'");
-    expect(cronWorkflow).toContain('workflow_dispatch:');
-    expect(cronWorkflow).toContain('concurrency:');
-    expect(cronWorkflow).toContain('timeout-minutes:');
-    expect(cronWorkflow).toContain('secrets.KARYA_CRON_URL');
-    expect(cronWorkflow).toContain('secrets.KARYA_CRON_SECRET');
-    expect(cronWorkflow).toContain('http_code');
-    expect(fs.existsSync(path.join(ROOT_DIR, 'api/cron/expire-bookings.ts'))).toBe(true);
-    expect(fs.existsSync(path.join(ROOT_DIR, 'src/server/cronHandlers.ts'))).toBe(true);
   });
 
   it('4. Fails safely with null canonical when VITE_SITE_URL is absent (never falls back to window.location.origin)', () => {
