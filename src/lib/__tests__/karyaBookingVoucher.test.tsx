@@ -310,24 +310,29 @@ describe('Verified Booking Voucher + QR — Rules, Server Security, Migration, a
     expect(validRec.body.verification.customer_phone).toBeNull();
   });
 
-  it('4. Migration 0023 and SQL test 14 enforce service_role privileges, safe search_path, audit trail, and zero impact on existing data', () => {
-    const migrationSql = fs.readFileSync(
-      path.resolve(process.cwd(), 'supabase/migrations/0023_booking_voucher_support.sql'),
-      'utf8',
-    );
+  it('4. Squashed migrations 0001/0004/0005/0008 and SQL test 14 enforce service_role privileges, safe search_path, audit trail, and zero impact on existing data', () => {
+    const migrationsDir = path.resolve(process.cwd(), 'supabase/migrations');
+    const m0001 = fs.readFileSync(path.join(migrationsDir, '0001_extensions_and_core_tables.sql'), 'utf8');
+    const m0004 = fs.readFileSync(path.join(migrationsDir, '0004_public_and_customer_rpcs.sql'), 'utf8');
+    const m0005 = fs.readFileSync(path.join(migrationsDir, '0005_agency_auth_and_fleet_rpcs.sql'), 'utf8');
+    const m0008 = fs.readFileSync(path.join(migrationsDir, '0008_permissions_and_security_lockdown.sql'), 'utf8');
     const sqlTest = fs.readFileSync(
       path.resolve(process.cwd(), 'supabase/test/14_test_booking_voucher_support.sql'),
       'utf8',
     );
 
-    expect(migrationSql).toContain('ADD COLUMN IF NOT EXISTS voucher_verified_count INTEGER NOT NULL DEFAULT 0');
-    expect(migrationSql).toContain('SET search_path = pg_catalog, public, extensions');
-    expect(migrationSql).not.toContain('pg_temp');
-    expect(migrationSql).toContain('REVOKE ALL ON FUNCTION public.get_booking_voucher_for_customer_v1');
-    expect(migrationSql).toContain('FROM PUBLIC, anon, authenticated');
-    expect(migrationSql).toContain('GRANT EXECUTE ON FUNCTION public.agency_verify_booking_voucher_v1');
-    expect(migrationSql).toContain('TO service_role');
-    expect(migrationSql).toContain('agency_verify_booking_voucher');
+    expect(m0001).toContain('voucher_verified_count INTEGER NOT NULL DEFAULT 0');
+    expect(m0004).toContain('CREATE OR REPLACE FUNCTION public.get_booking_voucher_for_customer_v1(');
+    expect(m0004).toContain('SET search_path = pg_catalog, public');
+    expect(m0004).not.toContain('pg_temp');
+    expect(m0005).toContain('CREATE OR REPLACE FUNCTION public.agency_verify_booking_voucher_v1(');
+    expect(m0005).toContain('SET search_path = pg_catalog, public, extensions');
+    expect(m0005).not.toContain('pg_temp');
+    expect(m0005).toContain('agency_verify_booking_voucher');
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.get_booking_voucher_for_customer_v1');
+    expect(m0008).toContain('FROM PUBLIC, anon, authenticated');
+    expect(m0008).toContain('GRANT EXECUTE ON FUNCTION public.agency_verify_booking_voucher_v1');
+    expect(m0008).toContain('TO service_role');
     expect(sqlTest).toContain('ROLLBACK;');
   });
 

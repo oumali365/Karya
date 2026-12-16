@@ -1,5 +1,7 @@
 -- ============================================================================
--- Karya Migration 0002: Triggers, Trust Scoring, Audit Logs & Lifecycle Engine
+-- Karya Core Migration 0002: Triggers, Policies, Auth Helpers & Lifecycle Engine
+-- Squashed authoritative triggers, deposit/catalog guards, admin/agency helpers,
+-- guard_booking_update, transition_booking_status, and settle_booking_internal.
 -- ============================================================================
 BEGIN;
 
@@ -16,7 +18,7 @@ CREATE OR REPLACE FUNCTION public.log_audit_event(
 RETURNS VOID
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 BEGIN
     INSERT INTO public.audit_logs (
@@ -45,7 +47,7 @@ CREATE OR REPLACE FUNCTION public.recalculate_agency_trust_score(p_agency_id UUI
 RETURNS NUMERIC
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
     v_ag public.agencies;
@@ -97,6 +99,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = pg_catalog, public
 AS $$
 BEGIN
     NEW.updated_at = NOW();
@@ -128,6 +131,7 @@ CREATE TRIGGER trg_platform_settings_updated_at
 CREATE OR REPLACE FUNCTION public.compute_booking_return_at()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = pg_catalog, public
 AS $$
 BEGIN
     IF NEW.delivery_at IS NULL OR NEW.days IS NULL THEN
@@ -143,62 +147,83 @@ CREATE TRIGGER trg_bookings_compute_return_at
     BEFORE INSERT OR UPDATE OF delivery_at, days ON public.bookings
     FOR EACH ROW EXECUTE FUNCTION public.compute_booking_return_at();
 
--- 5. CATALOG MAX LIMIT (50 MODELS)
-CREATE OR REPLACE FUNCTION public.enforce_catalog_max_limit()
+-- 5. CATALOG IDENTITY CONSISTENCY TRIGGER ON AGENCY CARS (No 50-model cap)
+CREATE OR REPLACE FUNCTION public.enforce_agency_car_catalog_integrity()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
-    v_count INTEGER;
+    v_catalog public.car_catalog;
 BEGIN
-    SELECT COUNT(*) INTO v_count FROM public.car_catalog;
-    IF v_count >= 50 THEN
-        RAISE EXCEPTION 'تم بلوغ الحد الأقصى للكتالوج المركزي (50 سيارة اقتصادية). يرجى حذف موديل قديم قبل إضافة جديد.';
+    IF TG_OP = 'INSERT'
+       OR NEW.catalog_id IS DISTINCT FROM OLD.catalog_id
+       OR NEW.brand IS DISTINCT FROM OLD.brand
+       OR NEW.model IS DISTINCT FROM OLD.model THEN
+        IF NEW.catalog_id IS NULL THEN
+            RAISE EXCEPTION 'معرف الموديل في الكتالوج المركزي (catalog_id) إلزامي لكل سيارة وكالة.';
+        END IF;
+
+        SELECT * INTO v_catalog
+        FROM public.car_catalog
+        WHERE id = NEW.catalog_id;
+
+        IF NOT FOUND
+           OR NULLIF(TRIM(COALESCE(v_catalog.brand, '')), '') IS NULL
+           OR NULLIF(TRIM(COALESCE(v_catalog.model, '')), '') IS NULL THEN
+            RAISE EXCEPTION 'الموديل المرجعي غير موجود في الكتالوج المركزي للمنصة.';
+        END IF;
+
+        IF NULLIF(TRIM(COALESCE(NEW.brand, '')), '') IS NULL THEN
+            NEW.brand := TRIM(v_catalog.brand);
+        END IF;
+
+        IF NULLIF(TRIM(COALESCE(NEW.model, '')), '') IS NULL THEN
+            NEW.model := TRIM(v_catalog.model);
+        END IF;
+
+        IF LOWER(TRIM(NEW.brand)) <> LOWER(TRIM(v_catalog.brand))
+           OR LOWER(TRIM(NEW.model)) <> LOWER(TRIM(v_catalog.model)) THEN
+            RAISE EXCEPTION 'لا يمكن تعديل العلامة التجارية أو الموديل بشكل مستقل عن سجل الكتالوج المركزي.';
+        END IF;
+
+        NEW.brand := TRIM(v_catalog.brand);
+        NEW.model := TRIM(v_catalog.model);
     END IF;
+
     RETURN NEW;
 END;
 $$;
 
-DROP TRIGGER IF EXISTS trg_car_catalog_max_limit ON public.car_catalog;
-CREATE TRIGGER trg_car_catalog_max_limit
-    BEFORE INSERT ON public.car_catalog
-    FOR EACH ROW EXECUTE FUNCTION public.enforce_catalog_max_limit();
+DROP TRIGGER IF EXISTS trg_enforce_agency_car_catalog_integrity ON public.agency_cars;
+CREATE TRIGGER trg_enforce_agency_car_catalog_integrity
+    BEFORE INSERT OR UPDATE ON public.agency_cars
+    FOR EACH ROW EXECUTE FUNCTION public.enforce_agency_car_catalog_integrity();
 
--- 6. DEPOSIT POLICY ENFORCEMENT ON AGENCY CARS (0 / 1000 / 2000 / 3000 DH)
+-- 6. PARTNER DEPOSIT POLICY TRIGGERS (0–3000 MAD on agency_cars & bookings)
 CREATE OR REPLACE FUNCTION public.enforce_car_deposit_policy()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
-    v_settings RECORD;
-    v_allowed BOOLEAN := false;
+    v_max_deposit NUMERIC(10,2);
 BEGIN
-    SELECT * INTO v_settings FROM public.platform_settings WHERE id = 1;
-    IF NOT FOUND THEN
-        IF NEW.deposit_amount NOT IN (0, 1000, 2000, 3000) THEN
-            RAISE EXCEPTION 'قيمة الضمانة المالية يجب أن تكون من الخيارات المعتمدة (0، 1000، 2000، 3000 درهم).';
-        END IF;
-        RETURN NEW;
-    END IF;
+    SELECT LEAST(3000, COALESCE(max_deposit_amount, 3000))
+    INTO v_max_deposit
+    FROM public.platform_settings
+    WHERE id = 1;
+    v_max_deposit := COALESCE(v_max_deposit, 3000);
 
-    IF NEW.deposit_amount < 0 OR NEW.deposit_amount > LEAST(3000, COALESCE(v_settings.max_deposit_amount, 3000)) THEN
-        RAISE EXCEPTION 'الحد الأقصى للضمانة المالية المعتمدة هو % درهم.', LEAST(3000, COALESCE(v_settings.max_deposit_amount, 3000));
-    END IF;
-
-    IF NEW.deposit_amount = 0 AND NOT v_settings.allow_zero_deposit THEN
-        RAISE EXCEPTION 'خيار الكراء بدون ضمانة مالية غير مفعل حالياً في إعدادات المنصة.';
-    END IF;
-
-    SELECT EXISTS (
-        SELECT 1
-        FROM jsonb_array_elements_text(v_settings.deposit_options) elem
-        WHERE elem::NUMERIC = NEW.deposit_amount
-    ) INTO v_allowed;
-
-    IF NOT v_allowed THEN
-        RAISE EXCEPTION 'يرجى اختيار الضمانة المالية من الخيارات المعتمدة في المنصة فقط.';
+    IF NEW.deposit_amount IS NULL
+       OR NEW.deposit_amount < 0
+       OR NEW.deposit_amount > v_max_deposit THEN
+        RAISE EXCEPTION
+            'قيمة الضمانة المالية يجب أن تكون بين 0 و% درهم، ويختار الشريك المبلغ حسب الخدمة.',
+            v_max_deposit
+            USING ERRCODE = 'check_violation';
     END IF;
 
     RETURN NEW;
@@ -208,14 +233,76 @@ $$;
 DROP TRIGGER IF EXISTS trg_enforce_car_deposit_policy ON public.agency_cars;
 CREATE TRIGGER trg_enforce_car_deposit_policy
     BEFORE INSERT OR UPDATE OF deposit_amount ON public.agency_cars
-    FOR EACH ROW EXECUTE FUNCTION public.enforce_car_deposit_policy();
+    FOR EACH ROW
+    EXECUTE FUNCTION public.enforce_car_deposit_policy();
 
--- 7. ADMIN HELPER FUNCTIONS
+COMMENT ON FUNCTION public.enforce_car_deposit_policy() IS
+'Enforces any partner-selected amount from 0 through the configured maximum, capped at 3000 MAD.';
+
+CREATE OR REPLACE FUNCTION public.enforce_booking_deposit_policy()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    v_car_deposit NUMERIC(10,2);
+    v_max_deposit NUMERIC(10,2);
+BEGIN
+    SELECT LEAST(3000, COALESCE(max_deposit_amount, 3000))
+    INTO v_max_deposit
+    FROM public.platform_settings
+    WHERE id = 1;
+    v_max_deposit := COALESCE(v_max_deposit, 3000);
+
+    IF NEW.agency_car_id IS NOT NULL THEN
+        SELECT deposit_amount
+        INTO v_car_deposit
+        FROM public.agency_cars
+        WHERE id = NEW.agency_car_id
+        FOR SHARE;
+
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'السيارة المرتبطة بالحجز غير موجودة.'
+                USING ERRCODE = 'foreign_key_violation';
+        END IF;
+
+        IF v_car_deposit IS NULL OR v_car_deposit < 0 OR v_car_deposit > v_max_deposit THEN
+            RAISE EXCEPTION
+                'لا يمكن إنشاء حجز لهذه السيارة قبل تحديد ضمانة بين 0 و% درهم.',
+                v_max_deposit
+                USING ERRCODE = 'check_violation';
+        END IF;
+
+        NEW.deposit_amount := v_car_deposit;
+    ELSIF NEW.deposit_amount IS NULL
+       OR NEW.deposit_amount < 0
+       OR NEW.deposit_amount > v_max_deposit THEN
+        RAISE EXCEPTION
+            'ضمانة الحجز يجب أن تكون بين 0 و% درهم.',
+            v_max_deposit
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_booking_deposit_policy ON public.bookings;
+CREATE TRIGGER trg_enforce_booking_deposit_policy
+    BEFORE INSERT ON public.bookings
+    FOR EACH ROW
+    EXECUTE FUNCTION public.enforce_booking_deposit_policy();
+
+COMMENT ON FUNCTION public.enforce_booking_deposit_policy() IS
+'Validates new booking deposits against the linked car deposit and snapshots the authoritative partner-selected value. Historical booking rows are not rewritten.';
+
+-- 7. ADMIN & AGENCY PREDICATE HELPERS
 CREATE OR REPLACE FUNCTION public.verify_admin_pin(p_pin TEXT)
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, extensions
+SET search_path = pg_catalog, public, extensions
 AS $$
 DECLARE
     v_clean_pin TEXT := NULLIF(TRIM(COALESCE(p_pin, '')), '');
@@ -238,7 +325,7 @@ RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
     SELECT EXISTS (
         SELECT 1
@@ -256,7 +343,7 @@ RETURNS BOOLEAN
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public, extensions
+SET search_path = pg_catalog, public, extensions
 AS $$
 BEGIN
     IF COALESCE(auth.role(), '') = 'service_role'
@@ -280,17 +367,30 @@ RETURNS TEXT
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
     SELECT verification_status FROM public.agencies WHERE id = p_agency_id;
 $$;
 
--- 8. BOOKING LIFECYCLE GUARD TRIGGER
+CREATE OR REPLACE FUNCTION public.is_agency_suspended(
+    p_verification_status TEXT,
+    p_restriction_level TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+IMMUTABLE
+SET search_path = pg_catalog, public
+AS $$
+    SELECT COALESCE(p_verification_status, '') = 'suspended'
+        OR COALESCE(p_restriction_level, 'none') = 'suspended';
+$$;
+
+-- 8. BOOKING LIFECYCLE GUARD TRIGGER (Includes financial hardening & settlement locks)
 CREATE OR REPLACE FUNCTION public.guard_booking_update()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
     v_valid BOOLEAN := false;
@@ -298,7 +398,7 @@ BEGIN
     IF NEW.status IS DISTINCT FROM OLD.status THEN
         v_valid := CASE OLD.status
             WHEN 'pending_payment' THEN NEW.status IN ('payment_uploaded', 'cancelled')
-            WHEN 'payment_uploaded' THEN NEW.status IN ('payment_verified', 'confirmed', 'rejected', 'refund_requested', 'cancelled')
+            WHEN 'payment_uploaded' THEN NEW.status IN ('pending_payment', 'payment_verified', 'confirmed', 'rejected', 'refund_requested', 'cancelled')
             WHEN 'payment_verified' THEN NEW.status IN ('confirmed', 'ready_for_pickup', 'car_delivered', 'rejected', 'refund_requested', 'disputed', 'cancelled')
             WHEN 'confirmed' THEN NEW.status IN ('ready_for_pickup', 'car_delivered', 'rejected', 'refund_requested', 'disputed', 'cancelled')
             WHEN 'ready_for_pickup' THEN NEW.status IN ('car_delivered', 'disputed', 'refund_requested', 'cancelled')
@@ -307,7 +407,7 @@ BEGIN
             WHEN 'returned' THEN NEW.status IN ('completed', 'disputed')
             WHEN 'completed' THEN NEW.status IN ('disputed')
             WHEN 'refund_requested' THEN NEW.status IN ('refunded', 'payment_verified', 'disputed')
-            WHEN 'rejected' THEN NEW.status IN ('refund_requested', 'refunded', 'payment_verified')
+            WHEN 'rejected' THEN NEW.status IN ('payment_uploaded', 'refund_requested', 'refunded', 'payment_verified')
             WHEN 'disputed' THEN NEW.status IN ('completed', 'refund_requested', 'refunded', 'cancelled')
             ELSE false
         END;
@@ -335,6 +435,9 @@ BEGIN
         OR NEW.commission_amount <> OLD.commission_amount
         OR NEW.agency_payout_amount <> OLD.agency_payout_amount
         OR NEW.customer_phone <> OLD.customer_phone
+        OR NEW.settled_at IS DISTINCT FROM OLD.settled_at
+        OR NEW.retained_commission_amount IS DISTINCT FROM OLD.retained_commission_amount
+        OR NEW.refunded_amount IS DISTINCT FROM OLD.refunded_amount
         OR NEW.status IS DISTINCT FROM OLD.status)
     THEN
         RAISE EXCEPTION 'غير مصرح بتعديل البيانات المالية أو الضمانة المالية أو حالة الحجز خارج محرك الحجوزات.';
@@ -361,7 +464,7 @@ CREATE OR REPLACE FUNCTION public.transition_booking_status(
 RETURNS public.bookings
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
     v_booking public.bookings;
@@ -388,7 +491,7 @@ BEGIN
 
     v_valid_transition := CASE v_booking.status
         WHEN 'pending_payment' THEN p_target_status IN ('payment_uploaded', 'cancelled')
-        WHEN 'payment_uploaded' THEN p_target_status IN ('payment_verified', 'confirmed', 'rejected', 'refund_requested', 'cancelled')
+        WHEN 'payment_uploaded' THEN p_target_status IN ('pending_payment', 'payment_verified', 'confirmed', 'rejected', 'refund_requested', 'cancelled')
         WHEN 'payment_verified' THEN p_target_status IN ('confirmed', 'ready_for_pickup', 'car_delivered', 'rejected', 'refund_requested', 'disputed', 'cancelled')
         WHEN 'confirmed' THEN p_target_status IN ('ready_for_pickup', 'car_delivered', 'rejected', 'refund_requested', 'disputed', 'cancelled')
         WHEN 'ready_for_pickup' THEN p_target_status IN ('car_delivered', 'disputed', 'refund_requested', 'cancelled')
@@ -397,7 +500,7 @@ BEGIN
         WHEN 'returned' THEN p_target_status IN ('completed', 'disputed')
         WHEN 'completed' THEN p_target_status IN ('disputed')
         WHEN 'refund_requested' THEN p_target_status IN ('refunded', 'payment_verified', 'disputed')
-        WHEN 'rejected' THEN p_target_status IN ('refund_requested', 'refunded', 'payment_verified')
+        WHEN 'rejected' THEN p_target_status IN ('payment_uploaded', 'refund_requested', 'refunded', 'payment_verified')
         WHEN 'disputed' THEN p_target_status IN ('completed', 'refund_requested', 'refunded', 'cancelled')
         ELSE false
     END;
@@ -410,7 +513,7 @@ BEGIN
         WHEN 'customer' THEN p_target_status IN ('payment_uploaded', 'refund_requested', 'cancelled')
         WHEN 'agency' THEN p_target_status IN ('confirmed', 'ready_for_pickup', 'car_delivered', 'rental_in_progress', 'returned', 'completed', 'rejected', 'disputed')
         WHEN 'admin' THEN true
-        WHEN 'system' THEN p_target_status IN ('cancelled', 'rental_in_progress')
+        WHEN 'system' THEN p_target_status IN ('cancelled', 'rental_in_progress', 'completed')
         ELSE false
     END;
 
@@ -432,6 +535,9 @@ BEGIN
         returned_at = CASE WHEN p_target_status IN ('returned', 'completed') THEN COALESCE(returned_at, NOW()) ELSE returned_at END,
         completed_at = CASE WHEN p_target_status = 'completed' THEN COALESCE(completed_at, NOW()) ELSE completed_at END,
         refunded_at = CASE WHEN p_target_status = 'refunded' THEN COALESCE(refunded_at, NOW()) ELSE refunded_at END,
+        settled_at = CASE WHEN p_target_status = 'disputed' THEN NULL ELSE settled_at END,
+        retained_commission_amount = CASE WHEN p_target_status = 'disputed' THEN NULL ELSE retained_commission_amount END,
+        refunded_amount = CASE WHEN p_target_status = 'disputed' THEN NULL ELSE refunded_amount END,
         updated_at = NOW()
     WHERE id = p_booking_id
     RETURNING * INTO v_updated;
@@ -471,6 +577,45 @@ BEGIN
     );
 
     RETURN v_updated;
+END;
+$$;
+
+-- 10. UNIFIED SETTLEMENT INTERNAL FUNCTION
+CREATE OR REPLACE FUNCTION public.settle_booking_internal(
+    p_booking_id UUID,
+    p_retained_amount NUMERIC(10,2),
+    p_refunded_amount NUMERIC(10,2)
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+    v_booking public.bookings;
+    v_retained NUMERIC(10,2) := ROUND(COALESCE(p_retained_amount, 0), 2);
+    v_refunded NUMERIC(10,2) := ROUND(COALESCE(p_refunded_amount, 0), 2);
+BEGIN
+    SELECT * INTO v_booking FROM public.bookings WHERE id = p_booking_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'الحجز غير موجود للتسوية المحاسبية';
+    END IF;
+
+    IF v_retained < 0 OR v_refunded < 0 OR (v_retained + v_refunded) <> v_booking.commission_amount THEN
+        RAISE EXCEPTION 'معادلة الحفظ المحاسبي غير متطابقة: المجموع المحتفظ به والمسترجع يجب أن يساوي عمولة العربون (10٪).';
+    END IF;
+
+    PERFORM set_config('karya.allow_internal_booking_mutation', 'on', true);
+
+    UPDATE public.bookings
+    SET
+        settled_at = NOW(),
+        retained_commission_amount = v_retained,
+        refunded_amount = v_refunded,
+        updated_at = NOW()
+    WHERE id = p_booking_id;
+
+    PERFORM set_config('karya.allow_internal_booking_mutation', 'off', true);
 END;
 $$;
 

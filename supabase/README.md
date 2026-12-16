@@ -22,7 +22,7 @@
 
 ```text
 supabase/
-├── migrations/         # سجل تغييرات PostgreSQL (0001–0026)
+├── migrations/         # سجل تغييرات PostgreSQL الأساسي المُجمَّع (8 ملفات: 0001–0008)
 ├── seed.sql            # بيانات مرجعية آمنة للإنتاج فقط (cities, platform_settings, car_catalog) دون أي بنوك وهمية
 ├── seed.dev.sql        # بيانات بنوك تجريبية للتطوير المحلي فقط (ممنوع تشغيله على الإنتاج)
 └── test/               # ملفات اختبارات SQL المرقّمة (01–15 مع تكرار 03_) + سكربتات التزامن
@@ -33,7 +33,7 @@ supabase/
 للتأكد من سلامة المخطط واختبارات `SQL` محلياً باستخدام `PostgreSQL` معزولة و`psql`:
 
 1. أنشئ قاعدة بيانات نظيفة محلياً.
-2. طبّق الترحيلات بالترتيب المتسلسل من `0001` إلى `0026`:
+2. طبّق الترحيلات الثمانية الأساسية بالترتيب المتسلسل من `0001` إلى `0008`:
    ```bash
    for f in supabase/migrations/*.sql; do psql "postgresql://..." -f "$f"; done
    ```
@@ -69,10 +69,10 @@ supabase/
 
 ## 4. قائمة فحص القراءة فقط قبل أي ترقية إنتاجية (`Read-Only Preflight`)
 
-قبل اعتماد أي ترحيل جديد (مثل `0021–0026`) على `Production` أو بعد تهيئة قاعدة جديدة، يُشترط إجراء فحص **قراءة فقط** للتأكد من حالة البيئة الحية:
+قبل اعتماد أي تحديث على `Production` أو بعد تهيئة قاعدة جديدة بالترحيلات الثمانية المُجمَّعة (`0001–0008`)، يُشترط إجراء فحص **قراءة فقط** للتأكد من حالة البيئة الحية:
 1. استعلام `supabase_migrations.schema_migrations` للتحقق من الإصدارات المسجلة.
 2. التحقق من تعريفات الدوال الحية و`search_path` وامتيازات التنفيذ (`pg_proc` و`pg_namespace`).
-3. فحص حالة تفعيل مشغلات سياسة الضمانة (`0018`) والكتالوج (`0019`).
+3. فحص حالة تفعيل مشغلات سياسة الضمانة والكتالوج (`trg_enforce_car_deposit_policy` و`trg_enforce_agency_car_catalog_integrity`).
 4. التحقق من تكوين حاويات `Storage` وفهرس منع تكرار التحويل `uniq_booking_bank_transfer_ref`.
 
 ---
@@ -138,14 +138,16 @@ openssl rand -hex 32
 
 ---
 
-## 7.1 عقود مراجعة الترحيلات المثبتة قبل ربط القاعدة الجديدة (المرحلة 4)
+## 7.1 عقود مراجعة الترحيلات المثبتة وتجميعها (المرحلة 4)
 
-1. **`0020_enforce_payment_transfer_data.sql`:** تغليفها بـ `BEGIN;`/`COMMIT;`، ضبط `SET search_path = pg_catalog, public`، وإزالة منح `anon` الواسع بعد نقل إرسال الوصل للخادم.
-2. **`0021_atomic_payment_receipt_submission.sql`:** تنظيف/إسقاط التوقيع المهجور `public.submit_payment_receipt` بدلاً من إبقائه معلّقاً بعد التحقق من الانتقال الكامل إلى `submit_payment_receipt_atomic`.
-3. **`0024_handover_protocol_support.sql`:** إضافة `BEGIN;`/`COMMIT;`، تصحيح الخطأ `a.is_verified` ليصبح `(a.verification_status = 'verified')`، وضبط `SET search_path = pg_catalog, public`.
-4. **`0023` + `0024` + `0025` (`get_booking_voucher_for_customer_v1`):** استعادة شرط الحماية المسبق المفقود في `0024` و`0025`:
+تم تجميع سلسلة الترحيلات التاريخية (`0001–0026`) في **8 ملفات أساسية متسلسلة (`0001–0008`)** دون تغيير السلوك التشغيلي أو الثوابت الأمنية، مع الحفاظ الكامل على عقود المراجعة التاريخية التالية:
+
+1. **`0020_enforce_payment_transfer_data.sql` -> (`0004` + `0008`):** تغليفها بـ `BEGIN;`/`COMMIT;`، ضبط `SET search_path = pg_catalog, public`، وإزالة منح `anon` الواسع بعد نقل إرسال الوصل للخادم.
+2. **`0021_atomic_payment_receipt_submission.sql` -> (`0001` + `0004` + `0008`):** إسقاط التوقيع المهجور `public.submit_payment_receipt` نهائياً مع الاعتماد الحصري على `submit_payment_receipt_atomic`.
+3. **`0024_handover_protocol_support.sql` -> (`0004` + `0005`):** إضافة `BEGIN;`/`COMMIT;`، تصحيح الخطأ `a.is_verified` ليصبح `(a.verification_status = 'verified')`، وضبط `SET search_path = pg_catalog, public`.
+4. **`0023` + `0024` + `0025` (`get_booking_voucher_for_customer_v1` -> `0004`):** استعادة شرط الحماية المسبق المفقود في `0024` و`0025`:
    `IF v_clean_hash = '' AND LENGTH(v_clean_phone) < 8 THEN RAISE EXCEPTION ... END IF;`.
-5. **إغلاق صلاحيات `anon` المباشرة لدوال العملاء المنقولة للخادم:** سحب `EXECUTE` من `PUBLIC, anon, authenticated` وحصره في `service_role` لكل من:
+5. **إغلاق صلاحيات `anon` المباشرة لدوال العملاء المنقولة للخادم (`0026` -> `0008`):** سحب `EXECUTE` من `PUBLIC, anon, authenticated` وحصره في `service_role` لكل من:
    - `public.create_booking(UUID, TEXT, TEXT, TEXT, INTEGER, TIMESTAMPTZ, UUID, TEXT, TEXT, TEXT, DATE, TEXT, TEXT)`
    - `public.cancel_pending_booking(UUID, TEXT)`
    - `public.get_customer_booking_by_phone(TEXT, TEXT)`
@@ -171,6 +173,7 @@ openssl rand -hex 32
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| `v2.8` | `2026-12-16` | تجميع السلسلة (`0001–0026`) إلى **8 ملفات ترحيل أساسية (`0001–0008`)** مع الحفاظ على جميع الجداول والدوال والامتيازات وعقود `§7.1`. |
 | `v2.7` | `2026-12-15` | مواءمة السلسلة إلى `0001–0026`، فصل `seed.sql` عن `seed.dev.sql`، إضافة `VOUCHER_SIGNING_SECRET` و`/api/health?check=db` والمجدول الداخلي في `server.ts` وتوثيق عقود `§7.1`. |
 | `v2.6` | `2026-12-13` | إعادة هيكلة الدليل ليغطي بنية `supabase/`، خطوات تشغيل الترحيلات واختبارات `SQL` محلياً، تفاصيل حاويات `Storage` (`payment-receipts`، `car-photos`، `agency-logos`)، قائمة الفحص السابقة للنشر (`Preflight`)، ومتغيرات البيئة (`ALLOWED_ORIGINS`) وتصحيح وصف ترويسات `vercel.json` إلى `X-Robots-Tag`. |
 | `v2.5` | `2026-12-13` | مزامنة نطاق المصدر إلى `0001–0023` وحاوية `agency-logos` ومسار بطاقة الحجز. |

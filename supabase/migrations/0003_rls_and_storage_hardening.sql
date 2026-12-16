@@ -1,10 +1,11 @@
 -- ============================================================================
--- Karya Migration 0003: Strict RLS Policies, Column Revokes & Storage Hardening
--- payment-receipts is PRIVATE (public = false); car-photos deletes are server/admin-only.
+-- Karya Core Migration 0003: Strict RLS Policies & Storage Bucket Hardening
+-- Enables Row Level Security on all 18 tables; configures car-photos (public),
+-- payment-receipts (private), and agency-logos (public read, server write).
 -- ============================================================================
 BEGIN;
 
--- 1. ENABLE RLS ON EVERY TABLE
+-- 1. ENABLE RLS ON EVERY TABLE (ALL 18 PUBLIC TABLES)
 ALTER TABLE public.cities ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.platform_admins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.platform_banks ENABLE ROW LEVEL SECURITY;
@@ -20,6 +21,9 @@ ALTER TABLE public.payouts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.agency_reviews ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.booking_complaints ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rate_limit_buckets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.admin_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.booking_receipt_submissions ENABLE ROW LEVEL SECURITY;
 
 -- 2. PUBLIC READ POLICIES (Non-sensitive data only)
 DROP POLICY IF EXISTS "cities_public_read" ON public.cities;
@@ -185,32 +189,17 @@ DROP POLICY IF EXISTS "payouts_admin_all" ON public.payouts;
 CREATE POLICY "payouts_admin_all" ON public.payouts
     FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
--- 6. COLUMN & TABLE PRIVILEGES HARDENING
-REVOKE SELECT (pin_hash, bank_name, bank_account_holder, bank_rib) ON public.agencies FROM anon, authenticated;
-REVOKE SELECT (phone, whatsapp_phone, commercial_register) ON public.agencies FROM anon;
-REVOKE SELECT (pin_hash) ON public.platform_admins FROM anon, authenticated;
-REVOKE SELECT (customer_access_token_hash) ON public.bookings FROM anon, authenticated;
-
-REVOKE ALL ON public.agency_sessions FROM anon, authenticated;
-REVOKE ALL ON public.idempotency_keys FROM anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON public.booking_status_history FROM anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON public.audit_logs FROM anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON public.booking_complaints FROM anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON public.agency_reviews FROM anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON public.bookings FROM anon;
-REVOKE INSERT, UPDATE, DELETE ON public.payouts FROM anon;
-
--- 7. STORAGE BUCKETS & POLICIES
+-- 6. STORAGE BUCKETS & POLICIES
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES
     ('car-photos', 'car-photos', true, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp']),
-    ('payment-receipts', 'payment-receipts', false, 5242880, ARRAY['image/jpeg', 'image/png', 'application/pdf'])
+    ('payment-receipts', 'payment-receipts', false, 5242880, ARRAY['image/jpeg', 'image/png', 'application/pdf']),
+    ('agency-logos', 'agency-logos', true, 2097152, ARRAY['image/png', 'image/webp', 'image/jpeg'])
 ON CONFLICT (id) DO UPDATE
 SET public = EXCLUDED.public,
     file_size_limit = EXCLUDED.file_size_limit,
     allowed_mime_types = EXCLUDED.allowed_mime_types;
 
--- Clear legacy permissive policies
 DROP POLICY IF EXISTS "car_photos_public_read" ON storage.objects;
 DROP POLICY IF EXISTS "car_photos_agency_upload" ON storage.objects;
 DROP POLICY IF EXISTS "car_photos_agency_delete" ON storage.objects;
@@ -218,8 +207,8 @@ DROP POLICY IF EXISTS "receipts_anyone_upload" ON storage.objects;
 DROP POLICY IF EXISTS "receipts_admin_read" ON storage.objects;
 DROP POLICY IF EXISTS "car_photos_admin_insert" ON storage.objects;
 DROP POLICY IF EXISTS "car_photos_admin_delete" ON storage.objects;
+DROP POLICY IF EXISTS "agency_logos_public_read" ON storage.objects;
 
--- car-photos: Public read; writes/deletes strictly restricted to authenticated admins or server service_role
 CREATE POLICY "car_photos_public_read"
 ON storage.objects FOR SELECT
 USING (bucket_id = 'car-photos');
@@ -234,12 +223,13 @@ ON storage.objects FOR DELETE
 TO authenticated
 USING (bucket_id = 'car-photos' AND public.is_admin());
 
--- payment-receipts: Strictly private (public = false).
--- Uploads happen via Signed Upload URLs issued by server API (/api/bookings/receipt-upload).
--- Reads happen via short-lived Signed Download URLs issued by server API (/api/admin/receipt-url) or Supabase admin.
 CREATE POLICY "receipts_admin_read"
 ON storage.objects FOR SELECT
 TO authenticated
 USING (bucket_id = 'payment-receipts' AND public.is_admin());
+
+CREATE POLICY "agency_logos_public_read"
+ON storage.objects FOR SELECT
+USING (bucket_id = 'agency-logos');
 
 COMMIT;

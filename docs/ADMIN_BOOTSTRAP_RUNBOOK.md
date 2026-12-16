@@ -35,7 +35,7 @@
 
 - **ممنوع** وضع أي بريد حقيقي أو كلمة مرور أو `ADMIN_PIN` أو مفتاح `service_role` في `supabase/seed.sql` أو في الكود المصدري أو التوثيق.
 - **ممنوع** إنشاء أي نقطة API عامة للتهيئة (`/api/admin/bootstrap` مثلاً) أو دالة SQL قابلة للاستدعاء من `anon` أو `authenticated`.
-- **استحالة الترقية الذاتية:** وفق الترحيلين `0003` و`0010`:
+- **استحالة الترقية الذاتية:** وفق الترحيلين `0003` و`0008`:
   - لا يملك دور `anon` أي صلاحية على `public.platform_admins`.
   - يملك دور `authenticated` صلاحية `SELECT` مقيدة بأعمدة `(user_id, email, full_name, created_at)` فقط (دون `pin_hash`) وبسياسة RLS `admins_self_read` التي تسمح بقراءة سجل المسؤول نفسه فقط.
   - لا توجد أي صلاحية `INSERT` أو `UPDATE` أو `DELETE` لدور `anon` أو `authenticated` على `public.platform_admins`.
@@ -122,7 +122,7 @@ WHERE table_schema = 'public'
 - `VOUCHER_SIGNING_SECRET`: سر مستقل بطول **32 محرفاً على الأقل** لتوقيع رموز QR لبطاقات الحجز وعزلها عن سر جلسات الإدارة.
 - `CRON_SECRET`: سر لمصادقة نقطة `/api/cron/expire-bookings` عند استخدام Vercel Cron أو مجدول خارجي.
 - `ADMIN_PIN` *(اختياري عند الاقتصار على Supabase Auth، أو مطلوب كمسار دخول سريع بالرمز السري)*.
-- **حالة سلسلة الترحيلات عند ربط قاعدة بيانات Supabase جديدة:** السلسلة المصدرية الكاملة في `supabase/migrations/` تغطي `0001–0026` (بما فيها `0012_admin_sessions.sql` وتصحيحات `0020–0026`) متبوعة بالبذور المرجعية الآمنة `supabase/seed.sql` (دون `seed.dev.sql` الوهمية في الإنتاج). على أي قاعدة قائمة، افحص `supabase_migrations.schema_migrations` قراءةً فقط أولاً، وعلى القاعدة الجديدة شغّل `0001–0026` بالترتيب ثم `seed.sql`.
+- **حالة سلسلة الترحيلات عند ربط قاعدة بيانات Supabase جديدة:** السلسلة المصدرية المُجمَّعة في `supabase/migrations/` تغطي `0001–0008` (مدمج فيها `admin_sessions` وإغلاق الصلاحيات وتصحيحات `0020–0026` السابقة) متبوعة بالبذور المرجعية الآمنة `supabase/seed.sql` (دون `seed.dev.sql` الوهمية في الإنتاج). على أي قاعدة قائمة، افحص `supabase_migrations.schema_migrations` قراءةً فقط أولاً، وعلى القاعدة الجديدة شغّل `0001–0008` بالترتيب ثم `seed.sql`.
 
 ---
 

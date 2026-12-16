@@ -361,15 +361,17 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(validateDepositAmount(4000, capped).valid).toBe(false);
   });
 
-  it('maintains sequential clean-DB migrations 0001..0006 + seed.sql with RLS, atomic locking, and 2-year rule', () => {
+  it('maintains sequential clean-DB migrations 0001..0008 + seed.sql with RLS, atomic locking, and 2-year rule', () => {
     const rootDir = process.cwd();
     const migrationFiles = [
       '0001_extensions_and_core_tables.sql',
       '0002_triggers_and_lifecycle_engine.sql',
       '0003_rls_and_storage_hardening.sql',
       '0004_public_and_customer_rpcs.sql',
-      '0005_agency_session_and_admin_rpcs.sql',
-      '0006_realtime_and_cron_jobs.sql',
+      '0005_agency_auth_and_fleet_rpcs.sql',
+      '0006_admin_and_settlement_rpcs.sql',
+      '0007_rate_limiting_realtime_and_cron.sql',
+      '0008_permissions_and_security_lockdown.sql',
     ];
 
     const sqlByFile = Object.fromEntries(
@@ -411,6 +413,9 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
       'agency_reviews',
       'booking_complaints',
       'audit_logs',
+      'rate_limit_buckets',
+      'admin_sessions',
+      'booking_receipt_submissions',
     ]) {
       expect(sqlByFile['0003_rls_and_storage_hardening.sql']).toContain(
         `ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY;`,
@@ -418,15 +423,22 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     }
 
     // Column & storage hardening + unified lifecycle transition engine
-    expect(sqlByFile['0003_rls_and_storage_hardening.sql']).toContain(
-      'REVOKE SELECT (pin_hash, bank_name, bank_account_holder, bank_rib) ON public.agencies FROM anon, authenticated;',
-    );
-    expect(sqlByFile['0003_rls_and_storage_hardening.sql']).toContain(
-      'REVOKE SELECT (phone, whatsapp_phone, commercial_register) ON public.agencies FROM anon;',
-    );
-    expect(sqlByFile['0003_rls_and_storage_hardening.sql']).toContain(
-      'REVOKE SELECT (pin_hash) ON public.platform_admins FROM anon, authenticated;',
-    );
+    const m0008 = sqlByFile['0008_permissions_and_security_lockdown.sql'];
+    const agenciesAnonGrant = m0008.match(/GRANT SELECT \([^)]*\) ON public\.agencies TO anon;/i)?.[0] ?? '';
+    const agenciesAuthGrant = m0008.match(/GRANT SELECT \([^)]*\) ON public\.agencies TO authenticated;/i)?.[0] ?? '';
+    const adminsAuthGrant = m0008.match(/GRANT SELECT \([^)]*\) ON public\.platform_admins TO authenticated;/i)?.[0] ?? '';
+    expect(agenciesAnonGrant).toBeTruthy();
+    expect(agenciesAuthGrant).toBeTruthy();
+    expect(adminsAuthGrant).toBeTruthy();
+    for (const hiddenCol of ['pin_hash', 'bank_name', 'bank_account_holder', 'bank_rib']) {
+      expect(agenciesAnonGrant).not.toContain(hiddenCol);
+      expect(agenciesAuthGrant).not.toContain(hiddenCol);
+    }
+    for (const privateAgencyCol of ['phone', 'whatsapp_phone', 'commercial_register']) {
+      expect(agenciesAnonGrant).not.toContain(privateAgencyCol);
+    }
+    expect(adminsAuthGrant).not.toContain('pin_hash');
+
     expect(sqlByFile['0003_rls_and_storage_hardening.sql']).toContain(
       "('payment-receipts', 'payment-receipts', false",
     );
@@ -514,19 +526,25 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
       );
     }
 
-    const m0007 = fs.readFileSync(
-      path.join(rootDir, 'supabase/migrations/0007_financial_hardening.sql'),
+    const m0002 = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/0002_triggers_and_lifecycle_engine.sql'),
       'utf8',
     );
-    expect(m0007).toContain('settle_booking_internal');
-    expect(m0007).toContain('admin_resolve_dispute');
+    expect(m0002).toContain('settle_booking_internal');
+    expect(m0002).toContain('transition_booking_status');
 
-    const m0008 = fs.readFileSync(
-      path.join(rootDir, 'supabase/migrations/0008_security_and_rls_verification.sql'),
+    const m0006 = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/0006_admin_and_settlement_rpcs.sql'),
       'utf8',
     );
-    expect(m0008).toContain('transition_booking_status');
-    expect(m0008).toContain('TO service_role');
+    expect(m0006).toContain('admin_resolve_dispute');
+
+    const m0008Lockdown = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/0008_permissions_and_security_lockdown.sql'),
+      'utf8',
+    );
+    expect(m0008Lockdown).toContain('transition_booking_status');
+    expect(m0008Lockdown).toContain('TO service_role');
 
     const sqlTest1 = fs.readFileSync(
       path.join(rootDir, 'supabase/test/01_test_booking_lifecycle.sql'),
@@ -604,43 +622,53 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(sql5).toContain('agency_add_catalog_car');
     expect(sql5).toContain('enforce_agency_car_catalog_integrity');
 
-    // 0009: Catalog Source Enforcement & Agency Car DB Integrity
-    const m0009 = fs.readFileSync(
-      path.join(rootDir, 'supabase/migrations/0009_enforce_catalog_source_and_agency_car_integrity.sql'),
+    // Catalog Source Enforcement & Agency Car DB Integrity (squashed across 0001/0002/0005/0006)
+    const m0001 = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/0001_extensions_and_core_tables.sql'),
       'utf8',
     );
-    expect(m0009).toContain('BEGIN;');
-    expect(m0009).toContain('COMMIT;');
-    expect(m0009).toContain('ON DELETE RESTRICT');
-    expect(m0009).toContain('agency_cars_catalog_id_not_null');
-    expect(m0009).toContain('trg_enforce_agency_car_catalog_integrity');
-    expect(m0009).toContain('admin_delete_catalog_car');
-    expect(m0009).toContain('p_catalog_id IS NULL');
-    expect(m0009).toContain("'NaN'::NUMERIC");
+    const m0002Catalog = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/0002_triggers_and_lifecycle_engine.sql'),
+      'utf8',
+    );
+    const m0005Catalog = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/0005_agency_auth_and_fleet_rpcs.sql'),
+      'utf8',
+    );
+    const m0006Catalog = fs.readFileSync(
+      path.join(rootDir, 'supabase/migrations/0006_admin_and_settlement_rpcs.sql'),
+      'utf8',
+    );
+    expect(m0001).toContain('ON DELETE RESTRICT');
+    expect(m0001).toContain('agency_cars_catalog_id_not_null');
+    expect(m0002Catalog).toContain('trg_enforce_agency_car_catalog_integrity');
+    expect(m0006Catalog).toContain('admin_delete_catalog_car');
+    expect(m0005Catalog).toContain('p_catalog_id IS NULL');
+    expect(m0005Catalog).toContain("'NaN'::NUMERIC");
   });
 
-  it('enforces Track A (0010 permissions lockdown, MyBookingsView explicit columns, and 06 SQL audit suite)', () => {
+  it('enforces Track A (0008 permissions lockdown, MyBookingsView explicit columns, and 06 SQL audit suite)', () => {
     const rootDir = process.cwd();
 
-    const m0010Path = path.join(
+    const m0008Path = path.join(
       rootDir,
-      'supabase/migrations/0010_lockdown_permissions_and_rls_grants.sql',
+      'supabase/migrations/0008_permissions_and_security_lockdown.sql',
     );
-    expect(fs.existsSync(m0010Path)).toBe(true);
-    const m0010 = fs.readFileSync(m0010Path, 'utf8');
-    expect(m0010).toContain('BEGIN;');
-    expect(m0010).toContain('COMMIT;');
-    expect(m0010).toContain('REVOKE ALL (%I) ON TABLE');
-    expect(m0010).toContain('FROM PUBLIC, anon, authenticated;');
-    expect(m0010).toContain('TO service_role;');
-    expect(m0010).toContain('ALTER DEFAULT PRIVILEGES IN SCHEMA public');
-    expect(m0010).toContain('REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;');
-    expect(m0010).toContain('GRANT EXECUTE ON FUNCTION public.is_admin() TO anon, authenticated, service_role;');
-    expect(m0010).toContain('GRANT EXECUTE ON FUNCTION public.get_agency_verification_status(uuid) TO authenticated, service_role;');
-    expect(m0010).toContain('REVOKE ALL ON FUNCTION public.admin_get_dashboard_data(text) FROM PUBLIC, anon, authenticated;');
-    expect(m0010).toContain('REVOKE ALL ON FUNCTION public.log_audit_event(text, text, text, text, text, jsonb, text) FROM PUBLIC, anon, authenticated;');
-    expect(m0010).toContain('REVOKE ALL ON FUNCTION public.verify_agency_credentials(uuid, text, text) FROM PUBLIC, anon, authenticated;');
-    expect(m0010).toContain('REVOKE ALL ON FUNCTION public.get_operational_metrics() FROM PUBLIC, anon, authenticated;');
+    expect(fs.existsSync(m0008Path)).toBe(true);
+    const m0008 = fs.readFileSync(m0008Path, 'utf8');
+    expect(m0008).toContain('BEGIN;');
+    expect(m0008).toContain('COMMIT;');
+    expect(m0008).toContain('REVOKE ALL (%I) ON TABLE');
+    expect(m0008).toContain('FROM PUBLIC, anon, authenticated;');
+    expect(m0008).toContain('TO service_role;');
+    expect(m0008).toContain('ALTER DEFAULT PRIVILEGES IN SCHEMA public');
+    expect(m0008).toContain('REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;');
+    expect(m0008).toContain('GRANT EXECUTE ON FUNCTION public.is_admin() TO anon, authenticated, service_role;');
+    expect(m0008).toContain('GRANT EXECUTE ON FUNCTION public.get_agency_verification_status(UUID) TO authenticated, service_role;');
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.admin_get_dashboard_data(TEXT) FROM PUBLIC, anon, authenticated;');
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.log_audit_event(TEXT, TEXT, TEXT, TEXT, TEXT, JSONB, TEXT) FROM PUBLIC, anon, authenticated;');
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.verify_agency_credentials(UUID, TEXT, TEXT) FROM PUBLIC, anon, authenticated;');
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.get_operational_metrics() FROM PUBLIC, anon, authenticated;');
 
     // Verify zero direct Supabase table DML (.insert/.update/.delete/.upsert) anywhere in src/ or api/
     const walkAllTs = (dir: string): string[] => {
@@ -742,71 +770,73 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(sql6).toContain('v_customer_token_hash');
   });
 
-  it('validates migration 0011 security definer search_path hardening, schema CREATE revocation, and rate limit key matching', () => {
+  it('validates distributed rate limiting search_path hardening, schema CREATE revocation, and rate limit key matching across 0001/0003/0007/0008', () => {
     const rootDir = process.cwd();
-    const m0011Path = path.join(rootDir, 'supabase/migrations/0011_distributed_rate_limiting.sql');
-    expect(fs.existsSync(m0011Path)).toBe(true);
-    const m0011 = fs.readFileSync(m0011Path, 'utf8');
+    const m0001 = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0001_extensions_and_core_tables.sql'), 'utf8');
+    const m0003 = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0003_rls_and_storage_hardening.sql'), 'utf8');
+    const m0007 = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0007_rate_limiting_realtime_and_cron.sql'), 'utf8');
+    const m0008 = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0008_permissions_and_security_lockdown.sql'), 'utf8');
 
-    // All three SECURITY DEFINER functions must use canonical SET search_path = pg_catalog, public with zero pg_temp
-    const searchPathMatches = m0011.match(/^\s*SET search_path = pg_catalog, public\s*$/gm) ?? [];
+    const rateLimitRpcSection = m0007.slice(0, m0007.indexOf('-- 2. NON-PII REALTIME BROADCAST SIGNALING'));
+    // All three SECURITY DEFINER rate-limiting functions must use canonical SET search_path = pg_catalog, public with zero pg_temp
+    const searchPathMatches = rateLimitRpcSection.match(/^\s*SET search_path = pg_catalog, public\s*$/gm) ?? [];
     expect(searchPathMatches).toHaveLength(3);
-    expect(m0011).not.toMatch(/pg_temp/i);
-    expect(m0011).not.toMatch(/SET search_path = public\b/i);
+    expect(m0007).not.toMatch(/pg_temp/i);
+    expect(m0007).not.toMatch(/SET search_path = public\b/i);
 
     // Non-destructive table reconciliation (no DROP TABLE; reconciles updated_at default, constraints, index, RLS)
-    expect(m0011).not.toMatch(/\bDROP\s+TABLE\b/i);
-    expect(m0011).toContain('CREATE TABLE IF NOT EXISTS public.rate_limit_buckets');
-    expect(m0011).toContain('ALTER COLUMN updated_at SET DEFAULT pg_catalog.clock_timestamp()');
-    expect(m0011).toContain('pg_catalog.pg_constraint');
-    expect(m0011).toContain('pg_catalog.pg_index');
-    expect(m0011).toContain('ALTER TABLE public.rate_limit_buckets ENABLE ROW LEVEL SECURITY;');
+    expect(m0001).not.toMatch(/\bDROP\s+TABLE\b/i);
+    expect(m0001).toContain('CREATE TABLE IF NOT EXISTS public.rate_limit_buckets');
+    expect(m0001).toContain('ALTER COLUMN updated_at SET DEFAULT pg_catalog.clock_timestamp()');
+    expect(m0001).toContain('pg_catalog.pg_constraint');
+    expect(m0001).toContain('pg_catalog.pg_index');
+    expect(m0003).toContain('ALTER TABLE public.rate_limit_buckets ENABLE ROW LEVEL SECURITY;');
 
     // CHECK constraint reconciliation must inspect expression & convalidated (never name-only or loose regex)
-    expect(m0011).not.toMatch(/con\.conname\s*=\s*'rate_limit_buckets_attempt_count_check'\s*OR/i);
-    expect(m0011).not.toMatch(/con\.conname\s*=\s*'rate_limit_buckets_key_length_check'\s*OR/i);
-    expect(m0011).not.toMatch(/~\*\s*'char_length\(\\s\*rate_key\\s\*\)'/);
-    expect(m0011).not.toMatch(/~\*\s*'attempt_count\\s\*>=\\s\*0'/);
-    expect(m0011).toContain('con.convalidated IS TRUE');
-    expect(m0011).toContain('con.convalidated IS FALSE');
-    expect(m0011).toContain('VALIDATE CONSTRAINT');
-    expect(m0011).toContain('Preflight remediation required');
+    expect(m0001).not.toMatch(/con\.conname\s*=\s*'rate_limit_buckets_attempt_count_check'\s*OR/i);
+    expect(m0001).not.toMatch(/con\.conname\s*=\s*'rate_limit_buckets_key_length_check'\s*OR/i);
+    expect(m0001).not.toMatch(/~\*\s*'char_length\(\\s\*rate_key\\s\*\)'/);
+    expect(m0001).not.toMatch(/~\*\s*'attempt_count\\s\*>=\\s\*0'/);
+    expect(m0001).toContain('con.convalidated IS TRUE');
+    expect(m0001).toContain('con.convalidated IS FALSE');
+    expect(m0001).toContain('VALIDATE CONSTRAINT');
+    expect(m0001).toContain('Preflight remediation required');
 
     // Expiry index reconciliation must verify full B-tree metadata & dependencies (never name-only or silent IF NOT EXISTS)
-    expect(m0011).not.toMatch(/ic\.relname\s*=\s*'idx_rate_limit_buckets_expiry'\s*OR/i);
-    expect(m0011).not.toMatch(/\bCREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\b/i);
-    expect(m0011).toContain('pg_catalog.pg_am');
-    expect(m0011).toContain("am.amname = 'btree'");
-    expect(m0011).toContain('i.indisvalid IS TRUE');
-    expect(m0011).toContain('i.indisready IS TRUE');
-    expect(m0011).toContain('i.indislive IS TRUE');
-    expect(m0011).toContain('i.indisunique IS FALSE');
-    expect(m0011).toContain('i.indpred IS NULL');
-    expect(m0011).toContain('i.indexprs IS NULL');
-    expect(m0011).toContain('i.indnatts = 2');
-    expect(m0011).toContain('i.indnkeyatts = 2');
-    expect(m0011).toContain("i.indoption = '0 0'::pg_catalog.int2vector");
-    expect(m0011).toContain('USING btree (reset_at ASC NULLS LAST, blocked_until ASC NULLS LAST)');
-    expect(m0011).toContain('pg_catalog.pg_depend');
-    expect(m0011).toContain('con.conindid = v_named_oid');
-    expect(m0011).toContain('idx_rate_limit_buckets_expiry_v2');
+    expect(m0001).not.toMatch(/ic\.relname\s*=\s*'idx_rate_limit_buckets_expiry'\s*OR/i);
+    expect(m0001).not.toMatch(/CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_rate_limit_buckets_expiry/i);
+    expect(m0001).toContain('pg_catalog.pg_am');
+    expect(m0001).toContain("am.amname = 'btree'");
+    expect(m0001).toContain('i.indisvalid IS TRUE');
+    expect(m0001).toContain('i.indisready IS TRUE');
+    expect(m0001).toContain('i.indislive IS TRUE');
+    expect(m0001).toContain('i.indisunique IS FALSE');
+    expect(m0001).toContain('i.indpred IS NULL');
+    expect(m0001).toContain('i.indexprs IS NULL');
+    expect(m0001).toContain('i.indnatts = 2');
+    expect(m0001).toContain('i.indnkeyatts = 2');
+    expect(m0001).toContain("i.indoption = '0 0'::pg_catalog.int2vector");
+    expect(m0001).toContain('USING btree (reset_at ASC NULLS LAST, blocked_until ASC NULLS LAST)');
+    expect(m0001).toContain('pg_catalog.pg_depend');
+    expect(m0001).toContain('con.conindid = v_named_oid');
+    expect(m0001).toContain('idx_rate_limit_buckets_expiry_v2');
 
-    // REVOKE CREATE on schema public and least-privilege table/function grants
-    expect(m0011).toContain('REVOKE CREATE ON SCHEMA public FROM PUBLIC, anon, authenticated;');
-    expect(m0011).toContain('REVOKE ALL ON TABLE public.rate_limit_buckets FROM PUBLIC, anon, authenticated;');
-    expect(m0011).toContain('GRANT ALL ON TABLE public.rate_limit_buckets TO service_role;');
-    expect(m0011).toContain('REVOKE ALL ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;');
-    expect(m0011).toContain('GRANT EXECUTE ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) TO service_role;');
-    expect(m0011).toContain('REVOKE ALL ON FUNCTION public.reset_rate_limit(TEXT) FROM PUBLIC, anon, authenticated;');
-    expect(m0011).toContain('GRANT EXECUTE ON FUNCTION public.reset_rate_limit(TEXT) TO service_role;');
-    expect(m0011).toContain('REVOKE ALL ON FUNCTION public.cleanup_expired_rate_limits(INTEGER) FROM PUBLIC, anon, authenticated;');
-    expect(m0011).toContain('GRANT EXECUTE ON FUNCTION public.cleanup_expired_rate_limits(INTEGER) TO service_role;');
+    // REVOKE CREATE on schema public and least-privilege table/function grants in 0008
+    expect(m0008).toContain('REVOKE CREATE ON SCHEMA public FROM PUBLIC, anon, authenticated;');
+    expect(m0008).toMatch(/REVOKE ALL ON TABLE[\s\S]*public\.rate_limit_buckets[\s\S]*FROM PUBLIC, anon, authenticated;/);
+    expect(m0008).toMatch(/GRANT ALL ON TABLE[\s\S]*public\.rate_limit_buckets[\s\S]*TO service_role;/);
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;');
+    expect(m0008).toContain('GRANT EXECUTE ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) TO service_role;');
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.reset_rate_limit(TEXT) FROM PUBLIC, anon, authenticated;');
+    expect(m0008).toContain('GRANT EXECUTE ON FUNCTION public.reset_rate_limit(TEXT) TO service_role;');
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.cleanup_expired_rate_limits(INTEGER) FROM PUBLIC, anon, authenticated;');
+    expect(m0008).toContain('GRANT EXECUTE ON FUNCTION public.cleanup_expired_rate_limits(INTEGER) TO service_role;');
 
     // Fully qualified objects & valid pg_catalog built-in calls (never prefix SQL grammar keywords)
-    expect(m0011).toContain('public.rate_limit_buckets');
-    expect(m0011).toContain('v_bucket public.rate_limit_buckets%ROWTYPE;');
-    expect(m0011).toContain('pg_catalog.clock_timestamp()');
-    expect(m0011).not.toMatch(/pg_catalog\.(coalesce|nullif|greatest|least|extract)\s*\(/i);
+    expect(rateLimitRpcSection).toContain('public.rate_limit_buckets');
+    expect(rateLimitRpcSection).toContain('v_bucket public.rate_limit_buckets%ROWTYPE;');
+    expect(rateLimitRpcSection).toContain('pg_catalog.clock_timestamp()');
+    expect(rateLimitRpcSection).not.toMatch(/pg_catalog\.(coalesce|nullif|greatest|least|extract)\s*\(/i);
 
     // Test normalizeRateLimitKey consistency between check and reset
     const rawKey1 = 'agency-auth:127.0.0.1';

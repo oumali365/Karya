@@ -1,6 +1,8 @@
 -- ============================================================================
--- Karya Migration 0004: Public Search & Atomic Customer RPCs
--- Enforces FOR UPDATE locking, 23P01 handling, Idempotency Keys & Cross-Device Tokens
+-- Karya Core Migration 0004: Public Discovery & Customer Server-Routed RPCs
+-- Includes get_platform_settings, get_nearby_cars (with agency_logo_url),
+-- atomic booking/receipt/refund/review/complaint RPCs, and customer voucher RPC.
+-- Legacy submit_payment_receipt overloads are intentionally omitted.
 -- ============================================================================
 BEGIN;
 
@@ -9,14 +11,14 @@ RETURNS JSONB
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
     SELECT row_to_json(s)::JSONB
     FROM public.platform_settings s
     WHERE s.id = 1;
 $$;
 
--- Real date-overlap availability search using stored return_at
+-- Real date-overlap availability search using stored return_at (includes agency_logo_url)
 CREATE OR REPLACE FUNCTION public.get_nearby_cars(
     p_city TEXT DEFAULT NULL,
     p_lat DOUBLE PRECISION DEFAULT NULL,
@@ -40,6 +42,7 @@ RETURNS TABLE (
     city TEXT,
     agency_id UUID,
     agency_name TEXT,
+    agency_logo_url TEXT,
     agency_rating NUMERIC,
     agency_rating_count INTEGER,
     agency_trusted_badge BOOLEAN,
@@ -54,7 +57,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
     SELECT
         c.id AS car_id,
@@ -71,6 +74,7 @@ AS $$
         c.city,
         a.id AS agency_id,
         a.name AS agency_name,
+        a.logo_url AS agency_logo_url,
         a.rating_avg AS agency_rating,
         a.rating_count AS agency_rating_count,
         COALESCE(a.is_trusted_badge, false) AS agency_trusted_badge,
@@ -157,7 +161,7 @@ RETURNS TABLE (
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, extensions
+SET search_path = pg_catalog, public, extensions
 AS $$
 DECLARE
     v_settings RECORD;
@@ -185,7 +189,6 @@ DECLARE
     v_token_hash TEXT;
     v_stale_id UUID;
 BEGIN
-    -- 1. Idempotency replay check
     IF v_clean_idem IS NOT NULL THEN
         SELECT response_json INTO v_existing_idem
         FROM public.idempotency_keys
@@ -232,7 +235,6 @@ BEGIN
             v_min_years * 12;
     END IF;
 
-    -- 2. Lock target car row atomically BEFORE checking availability
     SELECT
         c.*,
         a.verification_status,
@@ -257,7 +259,6 @@ BEGIN
         RAISE EXCEPTION 'هذه الوكالة غير متاحة للحجز حالياً';
     END IF;
 
-    -- 3. Expire stale pending_payment drafts for this car via lifecycle engine
     FOR v_stale_id IN
         SELECT b.id
         FROM public.bookings b
@@ -275,7 +276,6 @@ BEGIN
         );
     END LOOP;
 
-    -- 4. Limit active pending drafts per customer
     SELECT COUNT(*) INTO v_pending_count
     FROM public.bookings b
     WHERE b.status IN ('pending_payment', 'payment_uploaded')
@@ -310,7 +310,6 @@ BEGIN
         WHERE id = p_platform_bank_id AND is_active = true;
     END IF;
 
-    -- Server-computed pricing (never trusting client calculations)
     v_comm_rate := COALESCE(v_car.commission_override, v_comm_rate, 0.1000);
     v_total := ROUND(v_car.daily_price * p_days, 2);
     v_commission := ROUND(v_total * v_comm_rate, 2);
@@ -454,89 +453,209 @@ BEGIN
 END;
 $$;
 
--- Receipt attachment (validates path prefix + idempotency + transitions via lifecycle engine)
-CREATE OR REPLACE FUNCTION public.submit_payment_receipt(
+-- Atomic, ownership-bound payment receipt submission (replaces legacy submit_payment_receipt)
+CREATE OR REPLACE FUNCTION public.submit_payment_receipt_atomic(
     p_booking_id UUID,
     p_booking_code TEXT,
+    p_customer_access_token_hash TEXT,
     p_platform_bank_id UUID,
     p_receipt_url TEXT,
-    p_idempotency_key TEXT DEFAULT NULL
+    p_idempotency_key TEXT,
+    p_request_hash TEXT,
+    p_transfer_reference TEXT,
+    p_sender_account_name TEXT,
+    p_transfer_channel_type TEXT DEFAULT 'bank'
 )
-RETURNS BOOLEAN
+RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
-AS $$
+SET search_path = pg_catalog, public
+SET lock_timeout = '2s'
+SET statement_timeout = '8s'
+AS $function$
 DECLARE
-    v_bank RECORD;
     v_booking public.bookings;
-    v_clean_path TEXT := TRIM(COALESCE(p_receipt_url, ''));
-    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_booking_code, '')));
-    v_clean_idem TEXT := NULLIF(TRIM(COALESCE(p_idempotency_key, '')), '');
+    v_bank public.platform_banks;
+    v_existing public.booking_receipt_submissions;
+    v_submission_id UUID;
+    v_clean_code TEXT := upper(trim(coalesce(p_booking_code, '')));
+    v_clean_path TEXT := trim(coalesce(p_receipt_url, ''));
+    v_clean_idem TEXT := lower(trim(coalesce(p_idempotency_key, '')));
+    v_clean_hash TEXT := lower(trim(coalesce(p_request_hash, '')));
+    v_clean_token_hash TEXT := lower(trim(coalesce(p_customer_access_token_hash, '')));
+    v_clean_ref TEXT := trim(coalesce(p_transfer_reference, ''));
+    v_clean_sender TEXT := trim(coalesce(p_sender_account_name, ''));
+    v_clean_channel TEXT := trim(coalesce(p_transfer_channel_type, ''));
+    v_response JSONB;
+    v_object_size NUMERIC;
 BEGIN
-    IF v_clean_path = '' OR v_clean_path LIKE '..%' OR v_clean_path NOT LIKE ('receipts/' || v_clean_code || '%') THEN
-        RAISE EXCEPTION 'مسار وصل التحويل البنكي غير صالح أو لا يطابق رمز الحجز.';
+    IF p_booking_id IS NULL
+       OR v_clean_code !~ '^KRY-[A-Z0-9]{4,12}$'
+       OR v_clean_idem !~ '^[0-9a-f]{64}$'
+       OR v_clean_hash !~ '^[0-9a-f]{64}$'
+       OR v_clean_token_hash !~ '^[0-9a-f]{64}$'
+       OR p_platform_bank_id IS NULL
+       OR v_clean_ref = '' OR length(v_clean_ref) > 120
+       OR v_clean_sender = '' OR length(v_clean_sender) > 120
+       OR v_clean_channel NOT IN ('bank', 'payment_agency', 'virement_instantane')
+       OR v_clean_path !~ (
+          '^receipts/' || v_clean_code ||
+          '/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.(jpg|png|pdf)$'
+       )
+    THEN
+        RAISE EXCEPTION 'بيانات إرسال وصل الدفع غير صالحة.';
     END IF;
 
-    IF v_clean_idem IS NOT NULL AND EXISTS (
-        SELECT 1 FROM public.idempotency_keys
-        WHERE scope = 'submit_payment_receipt' AND idempotency_key = v_clean_idem AND expires_at > NOW()
-    ) THEN
-        RETURN true;
+    SELECT b.*
+      INTO v_booking
+      FROM public.bookings AS b
+     WHERE b.id = p_booking_id
+     FOR UPDATE;
+
+    IF NOT FOUND
+       OR upper(trim(v_booking.booking_code)) <> v_clean_code
+       OR v_booking.customer_access_token_hash IS NULL
+       OR v_booking.customer_access_token_hash <> v_clean_token_hash
+    THEN
+        RAISE EXCEPTION 'تعذر التحقق من ملكية الحجز أو أن الحجز غير متاح.'
+            USING ERRCODE = '42501';
     END IF;
 
-    SELECT * INTO v_bank
-    FROM public.platform_banks
-    WHERE id = p_platform_bank_id AND is_active = true;
+    SELECT s.*
+      INTO v_existing
+      FROM public.booking_receipt_submissions AS s
+     WHERE s.idempotency_key = v_clean_idem
+     FOR UPDATE;
+
+    IF FOUND THEN
+        IF v_existing.booking_id <> p_booking_id
+           OR v_existing.request_hash <> v_clean_hash
+        THEN
+            RAISE EXCEPTION 'مفتاح الإرسال مستخدم بالفعل لطلب مختلف.'
+                USING ERRCODE = '23505';
+        END IF;
+
+        IF v_existing.status = 'succeeded' THEN
+            RETURN v_existing.response_json;
+        END IF;
+
+        RAISE EXCEPTION 'طلب تسجيل وصل الدفع قيد المعالجة أو يحتاج إلى مراجعة.'
+            USING ERRCODE = '55P03';
+    END IF;
+
+    IF v_booking.status <> 'pending_payment' THEN
+        RAISE EXCEPTION 'لا يمكن تسجيل وصل الدفع في حالة الحجز الحالية.'
+            USING ERRCODE = '23514';
+    END IF;
+
+    IF v_booking.expires_at IS NOT NULL
+       AND v_booking.expires_at <= clock_timestamp()
+    THEN
+        RAISE EXCEPTION 'انتهت مهلة إرفاق وصل الدفع لهذا الحجز.'
+            USING ERRCODE = '23514';
+    END IF;
+
+    SELECT pb.*
+      INTO v_bank
+      FROM public.platform_banks AS pb
+     WHERE pb.id = p_platform_bank_id
+       AND pb.is_active = true;
 
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'البنك المختار غير متاح';
+        RAISE EXCEPTION 'البنك أو قناة الأداء المختارة غير متاحة.'
+            USING ERRCODE = '23514';
     END IF;
 
-    SELECT * INTO v_booking
-    FROM public.bookings
-    WHERE id = p_booking_id
-      AND UPPER(TRIM(booking_code)) = v_clean_code
-      AND status IN ('pending_payment', 'payment_uploaded')
-    FOR UPDATE;
+    SELECT (o.metadata ->> 'size')::NUMERIC
+      INTO v_object_size
+      FROM storage.objects AS o
+     WHERE o.bucket_id = 'payment-receipts'
+       AND o.name = v_clean_path;
 
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'الحجز غير موجود أو لا يمكن تعديل وصل الدفع في هذه المرحلة';
+    IF NOT FOUND OR v_object_size IS NULL OR v_object_size <= 0 OR v_object_size > 5242880 THEN
+        RAISE EXCEPTION 'ملف إثبات الدفع غير موجود أو حجمه غير صالح.'
+            USING ERRCODE = '23514';
     END IF;
 
-    PERFORM set_config('karya.allow_internal_booking_mutation', 'on', true);
+    INSERT INTO public.booking_receipt_submissions (
+        idempotency_key, booking_id, request_hash, status
+    )
+    VALUES (v_clean_idem, p_booking_id, v_clean_hash, 'processing')
+    ON CONFLICT (idempotency_key) DO NOTHING
+    RETURNING id INTO v_submission_id;
 
-    UPDATE public.bookings
-    SET
-        platform_bank_id = v_bank.id,
-        selected_bank_code = v_bank.code,
-        receipt_url = v_clean_path,
-        receipt_uploaded_at = NOW(),
-        expires_at = NULL,
-        updated_at = NOW()
-    WHERE id = p_booking_id;
+    IF v_submission_id IS NULL THEN
+        SELECT s.*
+          INTO v_existing
+          FROM public.booking_receipt_submissions AS s
+         WHERE s.idempotency_key = v_clean_idem
+         FOR UPDATE;
 
-    PERFORM set_config('karya.allow_internal_booking_mutation', 'off', true);
+        IF NOT FOUND
+           OR v_existing.booking_id <> p_booking_id
+           OR v_existing.request_hash <> v_clean_hash
+        THEN
+            RAISE EXCEPTION 'مفتاح الإرسال مستخدم بالفعل لطلب مختلف.'
+                USING ERRCODE = '23505';
+        END IF;
 
-    IF v_booking.status = 'pending_payment' THEN
-        PERFORM public.transition_booking_status(
-            p_booking_id,
-            'payment_uploaded',
-            'customer',
-            v_booking.customer_phone,
-            'إرفاق وصل التحويل البنكي للتسبيق 10%'
-        );
+        IF v_existing.status = 'succeeded' THEN
+            RETURN v_existing.response_json;
+        END IF;
+
+        RAISE EXCEPTION 'طلب تسجيل وصل الدفع قيد المعالجة أو يحتاج إلى مراجعة.'
+            USING ERRCODE = '55P03';
     END IF;
 
-    IF v_clean_idem IS NOT NULL THEN
-        INSERT INTO public.idempotency_keys (scope, idempotency_key, response_json)
-        VALUES ('submit_payment_receipt', v_clean_idem, jsonb_build_object('ok', true))
-        ON CONFLICT (scope, idempotency_key) DO NOTHING;
-    END IF;
+    PERFORM pg_catalog.set_config('karya.allow_internal_booking_mutation', 'on', true);
 
-    RETURN true;
+    BEGIN
+        UPDATE public.bookings
+           SET platform_bank_id = v_bank.id,
+               selected_bank_code = v_bank.code,
+               receipt_url = v_clean_path,
+               receipt_uploaded_at = clock_timestamp(),
+               transfer_reference = v_clean_ref,
+               sender_account_name = v_clean_sender,
+               transfer_channel_type = v_clean_channel,
+               payment_rejection_reason = NULL,
+               expires_at = NULL,
+               updated_at = clock_timestamp()
+         WHERE id = p_booking_id;
+    EXCEPTION
+        WHEN unique_violation THEN
+            PERFORM pg_catalog.set_config('karya.allow_internal_booking_mutation', 'off', true);
+            RAISE EXCEPTION 'مرجع التحويل البنكي هذا مستخدم بالفعل في حجز آخر لنفس البنك.'
+                USING ERRCODE = '23505';
+    END;
+
+    PERFORM pg_catalog.set_config('karya.allow_internal_booking_mutation', 'off', true);
+
+    PERFORM public.transition_booking_status(
+        p_booking_id,
+        'payment_uploaded',
+        'customer',
+        v_booking.customer_phone,
+        'إرفاق وصل التحويل البنكي ومرجع الأداء الإلزامي لتأكيد الحجز'
+    );
+
+    v_response := pg_catalog.jsonb_build_object(
+        'ok', true,
+        'bookingId', p_booking_id,
+        'bookingCode', v_clean_code,
+        'status', 'payment_uploaded',
+        'receiptUrl', v_clean_path
+    );
+
+    UPDATE public.booking_receipt_submissions
+       SET status = 'succeeded',
+           response_json = v_response,
+           completed_at = clock_timestamp()
+     WHERE id = v_submission_id;
+
+    RETURN v_response;
 END;
-$$;
+$function$;
 
 -- Cancel pending booking draft via unified engine
 CREATE OR REPLACE FUNCTION public.cancel_pending_booking(
@@ -546,7 +665,7 @@ CREATE OR REPLACE FUNCTION public.cancel_pending_booking(
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
     v_booking public.bookings;
@@ -608,7 +727,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
     SELECT
         b.id AS booking_id,
@@ -675,7 +794,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public, extensions
+SET search_path = pg_catalog, public, extensions
 AS $$
     SELECT
         b.id AS booking_id,
@@ -721,7 +840,7 @@ CREATE OR REPLACE FUNCTION public.request_full_refund(
 RETURNS UUID
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
     v_booking public.bookings;
@@ -833,7 +952,7 @@ CREATE OR REPLACE FUNCTION public.submit_booking_review(
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
     v_booking RECORD;
@@ -885,7 +1004,7 @@ BEGIN
 END;
 $$;
 
--- Customer complaint (canonical p_customer_phone parameter)
+-- Customer complaint
 CREATE OR REPLACE FUNCTION public.submit_booking_complaint(
     p_booking_id UUID,
     p_booking_code TEXT,
@@ -897,7 +1016,7 @@ CREATE OR REPLACE FUNCTION public.submit_booking_complaint(
 RETURNS UUID
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
     v_booking RECORD;
@@ -958,16 +1077,147 @@ BEGIN
 END;
 $$;
 
--- Public & Customer Grants
-GRANT EXECUTE ON FUNCTION public.get_platform_settings() TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.get_nearby_cars(TEXT, DOUBLE PRECISION, DOUBLE PRECISION, DOUBLE PRECISION, TIMESTAMPTZ, INTEGER) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.create_booking(UUID, TEXT, TEXT, TEXT, INTEGER, TIMESTAMPTZ, UUID, TEXT, TEXT, TEXT, DATE, TEXT, TEXT) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.submit_payment_receipt(UUID, TEXT, UUID, TEXT, TEXT) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.cancel_pending_booking(UUID, TEXT) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.get_customer_booking_by_phone(TEXT, TEXT) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.get_customer_bookings_by_token(TEXT) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.request_full_refund(UUID, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.submit_booking_review(UUID, TEXT, TEXT, INTEGER, TEXT) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.submit_booking_complaint(UUID, TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated, service_role;
+-- Verified Customer Booking Voucher Retrieval RPC (with handover checklists & verification_status check)
+CREATE OR REPLACE FUNCTION public.get_booking_voucher_for_customer_v1(
+    p_booking_code TEXT,
+    p_customer_phone TEXT DEFAULT NULL,
+    p_customer_access_token_hash TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, extensions
+AS $$
+DECLARE
+    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_booking_code, '')));
+    v_clean_phone TEXT := REGEXP_REPLACE(COALESCE(p_customer_phone, ''), '[^0-9]', '', 'g');
+    v_clean_hash TEXT := LOWER(TRIM(COALESCE(p_customer_access_token_hash, '')));
+    v_booking RECORD;
+    v_token_match BOOLEAN := false;
+    v_phone_match BOOLEAN := false;
+    v_payment_verified_at TIMESTAMPTZ;
+BEGIN
+    IF v_clean_code = '' THEN
+        RAISE EXCEPTION 'رمز الحجز مطلوب لعرض بطاقة الحجز الموثّقة.';
+    END IF;
+
+    IF v_clean_hash = '' AND LENGTH(v_clean_phone) < 8 THEN
+        RAISE EXCEPTION 'تعذر التحقق من ملكية الحجز. يرجى استخدام رابط الحجز أو رقم الهاتف.';
+    END IF;
+
+    SELECT
+        b.id,
+        b.booking_code,
+        b.status,
+        b.days,
+        b.daily_price,
+        b.total_amount,
+        b.commission_amount,
+        b.agency_payout_amount,
+        b.deposit_amount,
+        b.min_license_years_required,
+        b.delivery_at,
+        b.return_at,
+        b.pickup_location,
+        b.rental_terms_snapshot,
+        b.customer_access_token_hash,
+        b.customer_phone,
+        b.updated_at,
+        COALESCE(b.voucher_verified_count, 0) AS voucher_verified_count,
+        b.voucher_last_verified_at,
+        b.delivery_checklist,
+        b.return_checklist,
+        b.agency_id,
+        a.name AS agency_name,
+        a.logo_url AS agency_logo_url,
+        (a.verification_status = 'verified') AS agency_verified,
+        COALESCE(a.is_trusted_badge, false) AS agency_trusted_badge,
+        COALESCE(c.city, a.city, 'Casablanca') AS agency_city,
+        COALESCE(NULLIF(TRIM(COALESCE(c.brand, '') || ' ' || COALESCE(c.model, '')), ''), 'سيارة مكراة') AS car_label,
+        c.model_year AS car_model_year,
+        c.fuel_type AS car_fuel_type,
+        c.transmission AS car_transmission
+    INTO v_booking
+    FROM public.bookings b
+    LEFT JOIN public.agencies a ON a.id = b.agency_id
+    LEFT JOIN public.agency_cars c ON c.id = b.agency_car_id
+    WHERE UPPER(TRIM(b.booking_code)) = v_clean_code
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'تعذر العثور على الحجز المطلوب.';
+    END IF;
+
+    IF v_clean_hash <> '' AND v_booking.customer_access_token_hash IS NOT NULL THEN
+        v_token_match := LOWER(TRIM(v_booking.customer_access_token_hash)) = v_clean_hash;
+    END IF;
+
+    IF LENGTH(v_clean_phone) >= 8 AND v_booking.customer_phone IS NOT NULL THEN
+        v_phone_match := REGEXP_REPLACE(v_booking.customer_phone, '[^0-9]', '', 'g') = v_clean_phone;
+    END IF;
+
+    IF NOT v_token_match AND NOT v_phone_match THEN
+        RAISE EXCEPTION 'تعذر التحقق من ملكية الحجز.';
+    END IF;
+
+    IF v_booking.status NOT IN (
+        'payment_verified',
+        'confirmed',
+        'ready_for_pickup',
+        'car_delivered',
+        'rental_in_progress',
+        'returned',
+        'completed'
+    ) THEN
+        RAISE EXCEPTION 'بطاقة الحجز الموثّقة متاحة فقط بعد تأكيد العربون من إدارة المنصة.';
+    END IF;
+
+    SELECT l.created_at
+    INTO v_payment_verified_at
+    FROM public.audit_logs l
+    WHERE l.entity_type = 'booking'
+      AND l.entity_id = v_booking.id::TEXT
+      AND l.action IN ('admin_verify_payment', 'payment_verified', 'transition_booking_status')
+      AND (
+          l.action <> 'transition_booking_status'
+          OR COALESCE(l.details ->> 'to_status', '') = 'payment_verified'
+      )
+    ORDER BY l.created_at DESC
+    LIMIT 1;
+
+    RETURN jsonb_build_object(
+        'booking_id', v_booking.id,
+        'booking_code', v_booking.booking_code,
+        'status', v_booking.status,
+        'agency_id', v_booking.agency_id,
+        'agency_name', v_booking.agency_name,
+        'agency_logo_url', v_booking.agency_logo_url,
+        'agency_verified', v_booking.agency_verified,
+        'agency_trusted_badge', v_booking.agency_trusted_badge,
+        'agency_city', v_booking.agency_city,
+        'car_label', v_booking.car_label,
+        'car_model_year', v_booking.car_model_year,
+        'car_fuel_type', v_booking.car_fuel_type,
+        'car_transmission', v_booking.car_transmission,
+        'days', v_booking.days,
+        'daily_price', v_booking.daily_price,
+        'total_amount', v_booking.total_amount,
+        'commission_amount', v_booking.commission_amount,
+        'agency_payout_amount', v_booking.agency_payout_amount,
+        'deposit_amount', v_booking.deposit_amount,
+        'min_license_years_required', v_booking.min_license_years_required,
+        'delivery_at', v_booking.delivery_at,
+        'return_at', v_booking.return_at,
+        'pickup_location', v_booking.pickup_location,
+        'rental_terms_snapshot', v_booking.rental_terms_snapshot,
+        'payment_verified_at', COALESCE(v_payment_verified_at, v_booking.updated_at),
+        'voucher_verified_count', v_booking.voucher_verified_count,
+        'voucher_last_verified_at', v_booking.voucher_last_verified_at,
+        'delivery_checklist', v_booking.delivery_checklist,
+        'return_checklist', v_booking.return_checklist
+    );
+END;
+$$;
 
 COMMIT;

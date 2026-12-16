@@ -138,53 +138,65 @@ describe('Stage 1.4 — Agency action input validation', () => {
     expect(mockRpc).not.toHaveBeenCalled();
   });
 
-  it('Migration 0014 uses explicit nullable updates, returns a safe full profile, and grants only service_role', () => {
-    const migrationPath = path.resolve(__dirname, '../../../supabase/migrations/0014_agency_profile_lifecycle_closure.sql');
-    const sql = fs.readFileSync(migrationPath, 'utf8');
-    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.agency_update_profile_v2');
-    expect(sql).toContain('latitude = p_lat');
-    expect(sql).toContain('longitude = p_lng');
-    expect(sql).toContain("additional_terms = NULLIF(TRIM(COALESCE(p_additional_terms, '')), '')");
-    expect(sql).toContain("'strike_count', v_updated.strike_count");
-    expect(sql).toContain("'commission_override', v_updated.commission_override");
-    expect(sql).toContain("'completed_bookings_count', v_updated.completed_bookings_count");
-    expect(sql).toContain("'cancelled_by_agency_count', v_updated.cancelled_by_agency_count");
-    expect(sql).toContain("'boost_priority', v_updated.boost_priority");
-    expect(sql).not.toContain("'pin_hash',");
-    expect(sql).toContain('TO service_role');
-    expect(sql).toContain('FROM PUBLIC, anon, authenticated');
+  it('agency_update_profile_v2 in 0005 uses explicit nullable updates, returns a safe full profile, and 0008 grants only service_role', () => {
+    const m0005 = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/0005_agency_auth_and_fleet_rpcs.sql'), 'utf8');
+    const m0008 = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/0008_permissions_and_security_lockdown.sql'), 'utf8');
+    const start = m0005.indexOf('CREATE OR REPLACE FUNCTION public.agency_update_profile_v2');
+    const fnSql = m0005.slice(start, m0005.indexOf('$$;', start) + 3);
+
+    expect(fnSql).toContain('CREATE OR REPLACE FUNCTION public.agency_update_profile_v2');
+    expect(fnSql).toContain('latitude = p_lat');
+    expect(fnSql).toContain('longitude = p_lng');
+    expect(fnSql).toContain("additional_terms = NULLIF(TRIM(COALESCE(p_additional_terms, '')), '')");
+    expect(fnSql).toContain("'strike_count', v_updated.strike_count");
+    expect(fnSql).toContain("'commission_override', v_updated.commission_override");
+    expect(fnSql).toContain("'completed_bookings_count', v_updated.completed_bookings_count");
+    expect(fnSql).toContain("'cancelled_by_agency_count', v_updated.cancelled_by_agency_count");
+    expect(fnSql).toContain("'boost_priority', v_updated.boost_priority");
+    expect(fnSql).not.toContain("'pin_hash',");
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.agency_update_profile_v2(');
+    expect(m0008).toContain('GRANT EXECUTE ON FUNCTION public.agency_update_profile_v2(');
+    expect(m0008).toContain('TO service_role;');
   });
 
-  it('Migration 0015 blocks agency closure during disputes and unresolved complaints', () => {
-    const migrationPath = path.resolve(__dirname, '../../../supabase/migrations/0015_agency_account_closure_integrity.sql');
-    const sql = fs.readFileSync(migrationPath, 'utf8');
-    const deleteIndex = sql.indexOf('DELETE FROM public.agencies');
-    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.agency_delete_account');
-    expect(sql).toContain("'disputed'");
-    expect(sql).toContain("bc.status IN ('open', 'under_review')");
-    expect(sql).toContain('bc.agency_id = v_agency.id OR b.agency_id = v_agency.id');
-    expect(sql.indexOf('IF EXISTS (')).toBeLessThan(deleteIndex);
-    expect(sql.lastIndexOf('IF EXISTS (')).toBeLessThan(deleteIndex);
-    expect(sql).toContain('SET search_path = pg_catalog, public, extensions');
-    expect(sql).toContain('FROM PUBLIC, anon, authenticated');
-    expect(sql).toContain('TO service_role');
+  it('agency_delete_account in 0005 blocks agency closure during disputes and unresolved complaints', () => {
+    const m0005 = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/0005_agency_auth_and_fleet_rpcs.sql'), 'utf8');
+    const m0008 = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/0008_permissions_and_security_lockdown.sql'), 'utf8');
+    const start = m0005.indexOf('CREATE OR REPLACE FUNCTION public.agency_delete_account');
+    const fnSql = m0005.slice(start, m0005.indexOf('$$;', start) + 3);
+
+    const deleteIndex = fnSql.indexOf('DELETE FROM public.agencies');
+    expect(fnSql).toContain('CREATE OR REPLACE FUNCTION public.agency_delete_account');
+    expect(fnSql).toContain("'disputed'");
+    expect(fnSql).toContain("bc.status IN ('open', 'under_review')");
+    expect(fnSql).toContain('bc.agency_id = v_agency.id OR b.agency_id = v_agency.id');
+    expect(fnSql.indexOf('IF EXISTS (')).toBeLessThan(deleteIndex);
+    expect(fnSql.lastIndexOf('IF EXISTS (')).toBeLessThan(deleteIndex);
+    expect(fnSql).toContain('SET search_path = pg_catalog, public, extensions');
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.agency_delete_account(');
+    expect(m0008).toContain('GRANT EXECUTE ON FUNCTION public.agency_delete_account(');
+    expect(m0008).toContain('TO service_role;');
   });
 
-  it('Migration 0016 serializes agency car deletion and blocks disputed bookings', () => {
-    const migrationPath = path.resolve(__dirname, '../../../supabase/migrations/0016_agency_car_lifecycle_integrity.sql');
-    const sql = fs.readFileSync(migrationPath, 'utf8');
-    const lockIndex = sql.indexOf('FOR UPDATE');
-    const bookingGuardIndex = sql.indexOf('FROM public.bookings b');
-    const deleteIndex = sql.indexOf('DELETE FROM public.agency_cars');
-    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.agency_delete_car');
+  it('agency_delete_car in 0005 serializes agency car deletion and blocks disputed bookings', () => {
+    const m0005 = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/0005_agency_auth_and_fleet_rpcs.sql'), 'utf8');
+    const m0008 = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/0008_permissions_and_security_lockdown.sql'), 'utf8');
+    const start = m0005.indexOf('CREATE OR REPLACE FUNCTION public.agency_delete_car');
+    const fnSql = m0005.slice(start, m0005.indexOf('$$;', start) + 3);
+
+    const lockIndex = fnSql.indexOf('FOR UPDATE');
+    const bookingGuardIndex = fnSql.indexOf('FROM public.bookings b');
+    const deleteIndex = fnSql.indexOf('DELETE FROM public.agency_cars');
+    expect(fnSql).toContain('CREATE OR REPLACE FUNCTION public.agency_delete_car');
     expect(lockIndex).toBeGreaterThan(-1);
     expect(lockIndex).toBeLessThan(bookingGuardIndex);
     expect(bookingGuardIndex).toBeLessThan(deleteIndex);
-    expect(sql).toContain("'disputed'");
-    expect(sql).toContain('AND agency_id = v_agency.id');
-    expect(sql).toContain('SET search_path = pg_catalog, public, extensions');
-    expect(sql).toContain('FROM PUBLIC, anon, authenticated');
-    expect(sql).toContain('TO service_role');
+    expect(fnSql).toContain("'disputed'");
+    expect(fnSql).toContain('AND agency_id = v_agency.id');
+    expect(fnSql).toContain('SET search_path = pg_catalog, public, extensions');
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.agency_delete_car(');
+    expect(m0008).toContain('GRANT EXECUTE ON FUNCTION public.agency_delete_car(');
+    expect(m0008).toContain('TO service_role;');
   });
 
   it('maps infrastructure RPC errors to 503 and hides database details', async () => {

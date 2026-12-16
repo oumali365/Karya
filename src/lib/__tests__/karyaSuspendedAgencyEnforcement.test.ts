@@ -994,46 +994,50 @@ describe('Stage 1.1 — Suspended Agency Enforcement (Handlers + Migration 0013 
     expect(checkRevokedFreshToken.jsonBody.authenticated).toBe(false);
   });
 
-  it('validates forward migration 0013 and SQL test 07 invariants without modifying historical migrations', () => {
-    const m0013Path = path.join(ROOT_DIR, 'supabase/migrations/0013_suspended_agency_enforcement.sql');
-    expect(fs.existsSync(m0013Path)).toBe(true);
-    const m0013 = fs.readFileSync(m0013Path, 'utf8');
+  it('validates suspended agency enforcement invariants across squashed migrations 0002/0005/0006/0008 and SQL test 07', () => {
+    const m0002 = fs.readFileSync(path.join(ROOT_DIR, 'supabase/migrations/0002_triggers_and_lifecycle_engine.sql'), 'utf8');
+    const m0005 = fs.readFileSync(path.join(ROOT_DIR, 'supabase/migrations/0005_agency_auth_and_fleet_rpcs.sql'), 'utf8');
+    const m0006 = fs.readFileSync(path.join(ROOT_DIR, 'supabase/migrations/0006_admin_and_settlement_rpcs.sql'), 'utf8');
+    const m0008 = fs.readFileSync(path.join(ROOT_DIR, 'supabase/migrations/0008_permissions_and_security_lockdown.sql'), 'utf8');
 
-    expect(m0013).toMatch(/^\s*BEGIN;/m);
-    expect(m0013).toMatch(/COMMIT;\s*$/m);
-    expect(m0013).not.toMatch(/SET\s+search_path\s*=[^\n]*pg_temp/i);
-    const searchPathMatches = m0013.match(/^\s*SET search_path = pg_catalog, public, extensions\s*$/gm) ?? [];
-    expect(searchPathMatches).toHaveLength(6);
+    for (const sql of [m0002, m0005, m0006, m0008]) {
+      expect(sql).toMatch(/^\s*BEGIN;/m);
+      expect(sql).toMatch(/COMMIT;\s*$/m);
+      expect(sql).not.toMatch(/SET\s+search_path\s*=[^\n]*pg_temp/i);
+    }
 
     // Unified check covers both verification_status = 'suspended' and restriction_level = 'suspended'
-    expect(m0013).toContain('CREATE OR REPLACE FUNCTION public.is_agency_suspended(');
-    expect(m0013).toContain("COALESCE(p_verification_status, '') = 'suspended'");
-    expect(m0013).toContain("COALESCE(p_restriction_level, 'none') = 'suspended'");
+    expect(m0002).toContain('CREATE OR REPLACE FUNCTION public.is_agency_suspended(');
+    expect(m0002).toContain("COALESCE(p_verification_status, '') = 'suspended'");
+    expect(m0002).toContain("COALESCE(p_restriction_level, 'none') = 'suspended'");
 
     // All 6 required functions updated with service_role-only grants and canonical search_path
-    for (const fnName of [
-      'verify_agency_session_token',
-      'verify_agency_credentials',
-      'login_agency_by_phone',
-      'admin_verify_agency',
-      'admin_manage_agency_perks',
-      'admin_handle_complaint',
-    ]) {
-      expect(m0013).toContain(`CREATE OR REPLACE FUNCTION public.${fnName}`);
-      expect(m0013).toContain(`REVOKE ALL ON FUNCTION public.${fnName}`);
-      expect(m0013).toContain(`GRANT EXECUTE ON FUNCTION public.${fnName}`);
-      expect(m0013).toContain('TO service_role;');
+    for (const [fnName, bodySql] of [
+      ['verify_agency_session_token', m0005],
+      ['verify_agency_credentials', m0005],
+      ['login_agency_by_phone', m0005],
+      ['admin_verify_agency', m0006],
+      ['admin_manage_agency_perks', m0006],
+      ['admin_handle_complaint', m0006],
+    ] as const) {
+      const idx = bodySql.indexOf(`CREATE OR REPLACE FUNCTION public.${fnName}`);
+      expect(idx).toBeGreaterThan(-1);
+      const fnDef = bodySql.slice(idx, bodySql.indexOf('$$;', idx) + 3);
+      expect(fnDef).toContain('SET search_path = pg_catalog, public, extensions');
+      expect(m0008).toContain(`REVOKE ALL ON FUNCTION public.${fnName}`);
+      expect(m0008).toContain(`GRANT EXECUTE ON FUNCTION public.${fnName}`);
+      expect(m0008).toContain('TO service_role;');
     }
 
     // Session revocation on suspension and zero un-revocation
-    expect(m0013).toContain('UPDATE public.agency_sessions');
-    expect(m0013).toContain('SET revoked_at = NOW()');
-    expect(m0013).not.toMatch(/revoked_at\s*=\s*NULL/i);
+    expect(m0006).toContain('UPDATE public.agency_sessions');
+    expect(m0006).toContain('SET revoked_at = NOW()');
+    expect(m0006).not.toMatch(/revoked_at\s*=\s*NULL/i);
 
     // Stage 1.1.1 policy: pending NEVER lifts suspension; only explicit verified lifts suspension
-    expect(m0013).not.toContain("WHEN p_status IN ('verified', 'pending') AND restriction_level = 'suspended' THEN 'none'");
-    expect(m0013).toContain("WHEN p_status = 'verified' AND restriction_level = 'suspended' THEN 'none'");
-    expect(m0013).toContain("WHEN p_status = 'pending' AND public.is_agency_suspended(verification_status, restriction_level) THEN 'suspended'");
+    expect(m0006).not.toContain("WHEN p_status IN ('verified', 'pending') AND restriction_level = 'suspended' THEN 'none'");
+    expect(m0006).toContain("WHEN p_status = 'verified' AND restriction_level = 'suspended' THEN 'none'");
+    expect(m0006).toContain("WHEN p_status = 'pending' AND public.is_agency_suspended(verification_status, restriction_level) THEN 'suspended'");
 
     // SQL test suite 07 exists and covers all required assertions including Stage 1.1.1 transitions
     const sql07Path = path.join(ROOT_DIR, 'supabase/test/07_test_suspended_agency_enforcement.sql');

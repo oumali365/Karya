@@ -297,24 +297,28 @@ describe('Agency Logo Feature — Security, Server Handlers, Migration & Custome
     expect(clearRes.body.data.logo_url).toBeNull();
   });
 
-  it('5. Migration 0022 follows Rule 1/3/5/6/9: additive nullable column, strict bucket, get_nearby_cars, and service_role RPC', () => {
-    const sqlPath = path.resolve(__dirname, '../../../supabase/migrations/0022_agency_logo_support.sql');
-    const sql = fs.readFileSync(sqlPath, 'utf8');
+  it('5. Squashed migrations 0001/0003/0004/0005/0008 preserve agency logo column, strict bucket, get_nearby_cars, and service_role RPC', () => {
+    const migrationsDir = path.resolve(__dirname, '../../../supabase/migrations');
+    const m0001 = fs.readFileSync(path.join(migrationsDir, '0001_extensions_and_core_tables.sql'), 'utf8');
+    const m0003 = fs.readFileSync(path.join(migrationsDir, '0003_rls_and_storage_hardening.sql'), 'utf8');
+    const m0004 = fs.readFileSync(path.join(migrationsDir, '0004_public_and_customer_rpcs.sql'), 'utf8');
+    const m0005 = fs.readFileSync(path.join(migrationsDir, '0005_agency_auth_and_fleet_rpcs.sql'), 'utf8');
+    const m0008 = fs.readFileSync(path.join(migrationsDir, '0008_permissions_and_security_lockdown.sql'), 'utf8');
 
-    expect(sql).toContain('ADD COLUMN IF NOT EXISTS logo_url TEXT');
-    expect(sql).toContain('agencies_logo_url_format_chk');
-    expect(sql).toContain("'agency-logos'");
-    expect(sql).toContain('2097152');
-    expect(sql).toContain("ARRAY['image/png', 'image/webp', 'image/jpeg']");
-    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.get_nearby_cars');
-    expect(sql).toContain('a.logo_url AS agency_logo_url');
-    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.agency_set_logo_v1');
-    expect(sql).toContain('PERFORM public.log_audit_event');
-    expect(sql).toContain('FROM PUBLIC, anon, authenticated');
-    expect(sql).toContain('TO service_role');
-    expect(sql).toContain('SET search_path = pg_catalog, public, extensions');
-    expect(sql).not.toContain('DELETE FROM public.agencies');
-    expect(sql).not.toContain('TRUNCATE');
+    expect(m0001).toContain('logo_url TEXT');
+    expect(m0001).toContain('agencies_logo_url_format_chk');
+    expect(m0003).toContain("'agency-logos'");
+    expect(m0003).toContain('2097152');
+    expect(m0003).toContain("ARRAY['image/png', 'image/webp', 'image/jpeg']");
+    expect(m0004).toContain('CREATE OR REPLACE FUNCTION public.get_nearby_cars');
+    expect(m0004).toContain('a.logo_url AS agency_logo_url');
+    expect(m0005).toContain('CREATE OR REPLACE FUNCTION public.agency_set_logo_v1');
+    expect(m0005).toContain('PERFORM public.log_audit_event');
+    expect(m0005).toContain('SET search_path = pg_catalog, public, extensions');
+    expect(m0008).toContain('REVOKE ALL ON FUNCTION public.agency_set_logo_v1(UUID, TEXT, TEXT) FROM PUBLIC, anon, authenticated;');
+    expect(m0008).toContain('GRANT EXECUTE ON FUNCTION public.agency_set_logo_v1(UUID, TEXT, TEXT) TO service_role;');
+    expect(m0001).not.toContain('DELETE FROM public.agencies');
+    expect(m0001).not.toContain('TRUNCATE');
   });
 
   it('6. Displays agency logo in AgencyGroupList and CarOfferCard, and falls back gracefully when absent or broken', () => {

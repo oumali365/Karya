@@ -544,7 +544,7 @@ describe('Stage 0.1 Closure: Admin Auth Paths, Logout Revocation, CSRF & Bootstr
       expect(mockCreateSignedUrl).not.toHaveBeenCalled();
     });
 
-    it('ensures historical 0012 is absent, new 0012_admin_sessions.sql is hardened, and seed/runbook contain no secrets', () => {
+    it('ensures historical 0012 is absent, admin_sessions is hardened across 0001/0003/0006/0008, and seed/runbook contain no secrets', () => {
       const rootDir = process.cwd();
       const deletedHistorical = path.join(
         rootDir,
@@ -552,18 +552,19 @@ describe('Stage 0.1 Closure: Admin Auth Paths, Logout Revocation, CSRF & Bootstr
       );
       expect(fs.existsSync(deletedHistorical)).toBe(false);
 
-      const forwardMigrationPath = path.join(rootDir, 'supabase/migrations/0012_admin_sessions.sql');
-      expect(fs.existsSync(forwardMigrationPath)).toBe(true);
-      const sql = fs.readFileSync(forwardMigrationPath, 'utf8');
-      expect(sql).toContain('BEGIN;');
-      expect(sql).toContain('COMMIT;');
-      expect(sql).toContain('CREATE TABLE IF NOT EXISTS public.admin_sessions');
-      expect(sql).toContain('ALTER TABLE public.admin_sessions ENABLE ROW LEVEL SECURITY;');
-      expect(sql).toContain('REVOKE ALL ON TABLE public.admin_sessions FROM PUBLIC, anon, authenticated;');
-      expect(sql).toContain('GRANT ALL ON TABLE public.admin_sessions TO service_role;');
-      expect(sql).toContain('SET search_path = pg_catalog, public');
-      expect(sql).not.toMatch(/pg_temp/i);
-      expect(sql).not.toMatch(/bootstrap_admin_account|audit_admin_readiness|INSERT INTO auth\.users/i);
+      const m0001 = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0001_extensions_and_core_tables.sql'), 'utf8');
+      const m0003 = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0003_rls_and_storage_hardening.sql'), 'utf8');
+      const m0006 = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0006_admin_and_settlement_rpcs.sql'), 'utf8');
+      const m0008 = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0008_permissions_and_security_lockdown.sql'), 'utf8');
+
+      expect(m0001).toContain('CREATE TABLE IF NOT EXISTS public.admin_sessions');
+      expect(m0003).toContain('ALTER TABLE public.admin_sessions ENABLE ROW LEVEL SECURITY;');
+      expect(m0008).toMatch(/REVOKE ALL ON TABLE[\s\S]*public\.admin_sessions[\s\S]*FROM PUBLIC, anon, authenticated;/);
+      expect(m0008).toMatch(/GRANT ALL ON TABLE[\s\S]*public\.admin_sessions[\s\S]*TO service_role;/);
+      expect(m0006).toContain('CREATE OR REPLACE FUNCTION public.register_admin_session');
+      expect(m0006).toContain('SET search_path = pg_catalog, public');
+      expect(m0006).not.toMatch(/pg_temp/i);
+      expect(m0006).not.toMatch(/bootstrap_admin_account|audit_admin_readiness|INSERT INTO auth\.users/i);
 
       const seedSql = fs.readFileSync(path.join(rootDir, 'supabase/seed.sql'), 'utf8');
       expect(seedSql).not.toMatch(/INSERT INTO\s+public\.platform_admins/i);
