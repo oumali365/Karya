@@ -13,13 +13,12 @@ export const KNOWN_ECONOMIC_BRANDS: string[] = [
   'Dacia',
   'Renault',
   'Peugeot',
+  'Hyundai',
+  'Volkswagen',
   'Citroën',
   'Ford',
-  'Hyundai',
   'Fiat',
-  'Volkswagen',
   'Kia',
-  'Opel',
   'Toyota',
 ];
 

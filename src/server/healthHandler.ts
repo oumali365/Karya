@@ -1,4 +1,4 @@
-import { getCorrelationId, getQueryParam, type ApiRequest, type ApiResponse } from './http.ts';
+import { getCorrelationId, getQueryParam, setNoStoreHeaders, type ApiRequest, type ApiResponse } from './http.ts';
 import { getSupabaseServiceClient } from './supabaseAdmin.ts';
 
 export interface PlatformReadinessReport {
@@ -81,6 +81,7 @@ export function getEnvReadinessSummary(): Omit<
 
 export async function handleHealthCheck(req: ApiRequest, res: ApiResponse) {
   getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method && req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }

@@ -1,6 +1,6 @@
 {
-  "name": "Remix KARYA.V3",
-  "description": "Imported from GitHub: oumali365/KARYA.V3",
+  "name": "Karya — كراء السيارات في المغرب",
+  "description": "منصة مغربية متكاملة لكراء السيارات بضمانات شفافة وموثقة",
   "requestFramePermissions": [
     "geolocation"
   ],

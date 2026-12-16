@@ -504,4 +504,57 @@ BEGIN
         'Test C.3 Failed: whitespace-only sender name must be rejected before bank or booking lookup';
 END $$;
 
+-- ============================================================================
+-- PART D: Batch 1 — Past Delivery Date Guard & Dispute Agency Completion Count
+-- ============================================================================
+DO $$
+DECLARE
+    v_create_def TEXT;
+    v_agency_id UUID;
+    v_car_id UUID;
+    v_booking_id UUID;
+    v_before_completed INTEGER;
+    v_after_completed INTEGER;
+BEGIN
+    SELECT pg_get_functiondef(p.oid)
+      INTO v_create_def
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname = 'create_booking'
+     LIMIT 1;
+
+    ASSERT position('INTERVAL ''10 minutes''' IN v_create_def) > 0,
+        'Test D.1 Failed: create_booking must reject past delivery_at beyond 10-minute clock skew window';
+
+    SELECT id INTO v_agency_id FROM public.agencies WHERE phone = '0611002233' LIMIT 1;
+    SELECT id INTO v_car_id FROM public.agency_cars WHERE agency_id = v_agency_id LIMIT 1;
+    SELECT COALESCE(completed_bookings_count, 0) INTO v_before_completed
+      FROM public.agencies WHERE id = v_agency_id;
+
+    INSERT INTO public.bookings (
+        booking_code, agency_id, agency_car_id, customer_name, customer_cin,
+        customer_phone, customer_license_number, customer_license_issue_date,
+        days, daily_price, total_amount, commission_rate, commission_amount,
+        agency_payout_amount, delivery_at, return_at, status, returned_at
+    )
+    VALUES (
+        'KRY-DISP-AG', v_agency_id, v_car_id, 'عميل نزاع الوكالة', 'JK998877',
+        '0666770011', '14/99002', CURRENT_DATE - INTERVAL '3 years',
+        3, 300.00, 900.00, 0.1000, 90.00, 810.00,
+        NOW() + INTERVAL '30 days', NOW() + INTERVAL '33 days', 'disputed', NULL
+    )
+    RETURNING id INTO v_booking_id;
+
+    PERFORM set_config('karya.server_admin_verified', 'on', true);
+    PERFORM public.admin_resolve_dispute(v_booking_id, 'resolved_agency', 0, 'اعتماد تسليم صحيح للوكالة');
+    PERFORM set_config('karya.server_admin_verified', 'off', true);
+
+    SELECT COALESCE(completed_bookings_count, 0) INTO v_after_completed
+      FROM public.agencies WHERE id = v_agency_id;
+
+    ASSERT v_after_completed = v_before_completed + 1,
+        'Test D.2 Failed: resolving dispute in favor of agency from unreturned booking must increment completed_bookings_count';
+END $$;
+
 ROLLBACK;

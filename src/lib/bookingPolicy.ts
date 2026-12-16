@@ -383,7 +383,7 @@ const ACTOR_ALLOWED_TARGETS: Record<ActorRole, ReadonlySet<BookingStatus>> = {
     'rejected',
     'disputed',
   ]),
-  system: new Set(['cancelled', 'rental_in_progress']),
+  system: new Set(['cancelled', 'rental_in_progress', 'completed']),
 };
 
 export function validateBookingTransition(

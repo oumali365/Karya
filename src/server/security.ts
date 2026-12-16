@@ -33,12 +33,16 @@ export const getVoucherSigningSecret = (): string => {
   const isProduction =
     process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
 
-  if (dedicated) {
-    if (isProduction && dedicated.length < 32) {
+  if (isProduction) {
+    if (!dedicated || dedicated.length < 32) {
       throw new Error(
-        '[SECURITY ERROR] VOUCHER_SIGNING_SECRET is invalid in production and must be at least 32 characters.',
+        '[SECURITY ERROR] VOUCHER_SIGNING_SECRET is mandatory in production and must be a secure string of at least 32 characters.',
       );
     }
+    return dedicated;
+  }
+
+  if (dedicated) {
     return dedicated;
   }
 
@@ -313,7 +317,17 @@ export async function checkRateLimit(
 }
 
 export async function resetRateLimit(key: string): Promise<void> {
-  const normalizedKey = normalizeRateLimitKey(key);
+  let normalizedKey = '';
+  try {
+    normalizedKey = normalizeRateLimitKey(key);
+  } catch (err) {
+    const reason = sanitizeDatabaseErrorMessage(
+      err instanceof Error ? err.message : undefined,
+      'rate_limit_key_error',
+    );
+    console.warn(`[RateLimit ResetWarning] reason=${reason}`);
+    return;
+  }
   if (!normalizedKey) return;
 
   rateLimitStore.delete(normalizedKey);
@@ -453,48 +467,79 @@ export function verifyCsrfProtection(req: ApiRequest): boolean {
   }
 
   const host = extractSingleHost(getHeader(req, 'x-forwarded-host') || getHeader(req, 'host'));
+  if (host.includes('*')) {
+    return false;
+  }
+
   const origin = getHeader(req, 'origin')?.trim();
   const referer = getHeader(req, 'referer')?.trim();
+  const forwardedProto = getHeader(req, 'x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
 
+  let parsedOrigin: URL | null = null;
   let hasMatchedOrigin = false;
   if (origin) {
-    if (origin.toLowerCase() === 'null') {
+    if (origin.toLowerCase() === 'null' || !host) {
       return false;
     }
     try {
-      const originHost = new URL(origin).host.toLowerCase();
-      if (host) {
-        if (originHost !== host) return false;
-        hasMatchedOrigin = true;
+      parsedOrigin = new URL(origin);
+      if (parsedOrigin.protocol !== 'https:' && parsedOrigin.protocol !== 'http:') {
+        return false;
       }
+      if (forwardedProto === 'https' && parsedOrigin.protocol !== 'https:') {
+        return false;
+      }
+      if (parsedOrigin.host.toLowerCase() !== host) {
+        return false;
+      }
+      hasMatchedOrigin = true;
     } catch {
       return false;
     }
   }
 
+  let parsedReferer: URL | null = null;
   let hasMatchedReferer = false;
   if (referer) {
+    if (!host) {
+      return false;
+    }
     try {
-      const refererHost = new URL(referer).host.toLowerCase();
-      if (host) {
-        if (refererHost !== host) return false;
-        hasMatchedReferer = true;
+      parsedReferer = new URL(referer);
+      if (parsedReferer.protocol !== 'https:' && parsedReferer.protocol !== 'http:') {
+        return false;
       }
+      if (parsedReferer.host.toLowerCase() !== host) {
+        return false;
+      }
+      hasMatchedReferer = true;
     } catch {
       return false;
     }
   }
 
-  const xRequestedWith = getHeader(req, 'x-requested-with')?.trim();
-  if (xRequestedWith === 'XMLHttpRequest') {
-    return true;
+  if (parsedOrigin && parsedReferer) {
+    if (parsedOrigin.origin.toLowerCase() !== parsedReferer.origin.toLowerCase()) {
+      return false;
+    }
   }
 
   if (hasMatchedOrigin || (!origin && hasMatchedReferer)) {
     return true;
   }
 
-  return false;
+  const xRequestedWith = getHeader(req, 'x-requested-with')?.trim();
+  if (xRequestedWith !== 'XMLHttpRequest') {
+    return false;
+  }
+
+  const isProduction =
+    process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  if (isProduction && host && secFetchSite !== 'same-origin') {
+    return false;
+  }
+
+  return true;
 }
 
 const CUSTOMER_ACCESS_TOKEN_RE = /^[0-9a-f]{48}$/;

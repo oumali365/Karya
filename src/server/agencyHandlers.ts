@@ -4,6 +4,7 @@ import {
   getCorrelationId,
   getHeader,
   parseJsonBody,
+  setNoStoreHeaders,
   type ApiRequest,
   type ApiResponse,
 } from './http.ts';
@@ -474,6 +475,7 @@ function failAgencyActionRpc(
 
 export async function handleAgencySession(req: ApiRequest, res: ApiResponse) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed', correlationId });
   }
@@ -557,6 +559,7 @@ export async function handleAgencySession(req: ApiRequest, res: ApiResponse) {
 
 export async function handleAgencyAuth(req: ApiRequest, res: ApiResponse) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed' });
   }
@@ -691,6 +694,7 @@ export async function handleAgencyAuth(req: ApiRequest, res: ApiResponse) {
 
 export async function handleAgencyLogout(req: ApiRequest, res: ApiResponse) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
   }
@@ -763,6 +767,7 @@ export async function handleAgencyLogout(req: ApiRequest, res: ApiResponse) {
 
 export async function handleAgencyData(req: ApiRequest, res: ApiResponse) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed', correlationId });
   }
@@ -895,6 +900,7 @@ export async function handleAgencyData(req: ApiRequest, res: ApiResponse) {
 
 export async function handleAgencyAction(req: ApiRequest, res: ApiResponse) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }

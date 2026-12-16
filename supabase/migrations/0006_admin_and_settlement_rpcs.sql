@@ -921,6 +921,12 @@ BEGIN
             'admin',
             'حسم النزاع لصالح الوكالة: ' || COALESCE(p_reason, 'تم الاعتماد إدارياً')
         );
+        IF v_booking.returned_at IS NULL AND v_booking.agency_id IS NOT NULL THEN
+            UPDATE public.agencies
+            SET completed_bookings_count = COALESCE(completed_bookings_count, 0) + 1
+            WHERE id = v_booking.agency_id;
+            PERFORM public.recalculate_agency_trust_score(v_booking.agency_id);
+        END IF;
     ELSIF v_clean_res = 'resolved_customer' THEN
         v_refund := v_booking.commission_amount;
         v_retained := 0;
@@ -936,8 +942,16 @@ BEGIN
             'pending',
             v_booking.customer_name,
             COALESCE(v_booking.selected_bank_code, 'Customer Bank'),
-            COALESCE(NULLIF(TRIM(COALESCE(v_booking.customer_refund_rib, '')), ''), 'غير متوفر'),
-            'حسم النزاع لصالح العميل باسترداد كامل العربون: ' || COALESCE(p_reason, 'استرداد إداري')
+            COALESCE(
+                NULLIF(TRIM(COALESCE(v_booking.customer_refund_rib, '')), ''),
+                'بانتظار RIB العميل — هاتف: ' || COALESCE(NULLIF(TRIM(COALESCE(v_booking.customer_phone, '')), ''), 'غير مسجل')
+            ),
+            'حسم النزاع لصالح العميل باسترداد كامل العربون: ' || COALESCE(p_reason, 'استرداد إداري') ||
+            CASE
+                WHEN NULLIF(TRIM(COALESCE(v_booking.customer_refund_rib, '')), '') IS NULL
+                THEN ' [تنبيه: يرجى تأكيد RIB العميل قبل تنفيذ التحويل]'
+                ELSE ''
+            END
         )
         RETURNING id INTO v_payout_id;
 
@@ -973,8 +987,16 @@ BEGIN
             'pending',
             v_booking.customer_name,
             COALESCE(v_booking.selected_bank_code, 'Customer Bank'),
-            COALESCE(NULLIF(TRIM(COALESCE(v_booking.customer_refund_rib, '')), ''), 'غير متوفر'),
-            'حسم النزاع بتقسيم العربون (استرداد جزئي للعميل): ' || COALESCE(p_reason, 'تسوية إدارية جزئية')
+            COALESCE(
+                NULLIF(TRIM(COALESCE(v_booking.customer_refund_rib, '')), ''),
+                'بانتظار RIB العميل — هاتف: ' || COALESCE(NULLIF(TRIM(COALESCE(v_booking.customer_phone, '')), ''), 'غير مسجل')
+            ),
+            'حسم النزاع بتقسيم العربون (استرداد جزئي للعميل): ' || COALESCE(p_reason, 'تسوية إدارية جزئية') ||
+            CASE
+                WHEN NULLIF(TRIM(COALESCE(v_booking.customer_refund_rib, '')), '') IS NULL
+                THEN ' [تنبيه: يرجى تأكيد RIB العميل قبل تنفيذ التحويل]'
+                ELSE ''
+            END
         )
         RETURNING id INTO v_payout_id;
 

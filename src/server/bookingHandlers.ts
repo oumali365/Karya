@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import {
   getClientIp,
   getCorrelationId,
+  isSecurityConfigError,
   parseJsonBody,
+  setNoStoreHeaders,
   type ApiRequest,
   type ApiResponse,
 } from './http.ts';
@@ -162,6 +164,7 @@ async function verifyBookingOwnershipAndPendingState(
 
 export async function handleReceiptUploadUrl(req: ApiRequest, res: ApiResponse) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
   }
@@ -346,6 +349,7 @@ export async function handleReceiptSubmit(
   res: ApiResponse,
 ) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
   }
@@ -551,6 +555,7 @@ export async function handleBookingVoucher(
   res: ApiResponse,
 ) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
   }
@@ -712,7 +717,10 @@ export async function handleBookingVoucher(
       },
       correlationId,
     });
-  } catch {
+  } catch (err) {
+    if (isSecurityConfigError(err)) {
+      throw err;
+    }
     return res.status(500).json({
       ok: false,
       error: 'تعذر إصدار بطاقة الحجز الموثّقة حالياً.',
@@ -726,6 +734,7 @@ export async function handleCancelDraft(
   res: ApiResponse,
 ) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
   }
@@ -1015,6 +1024,7 @@ export async function handleCreateBooking(
   res: ApiResponse,
 ) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
   }
@@ -1106,6 +1116,7 @@ export async function handleCreateBooking(
   }
 
   const parsedDeliveryMs = Date.parse(deliveryAt);
+  const MIN_DELIVERY_SKEW_MS = 10 * 60 * 1000;
   if (
     !UUID_RE.test(agencyCarId) ||
     !UUID_RE.test(platformBankId) ||
@@ -1130,6 +1141,14 @@ export async function handleCreateBooking(
     return res.status(400).json({
       ok: false,
       error: 'بيانات طلب الحجز غير صالحة أو غير مكتملة.',
+      correlationId,
+    });
+  }
+
+  if (parsedDeliveryMs < Date.now() - MIN_DELIVERY_SKEW_MS) {
+    return res.status(400).json({
+      ok: false,
+      error: 'تاريخ ووقت استلام السيارة يجب أن يكون في الحاضر أو المستقبل.',
       correlationId,
     });
   }
@@ -1206,6 +1225,7 @@ export async function handleCustomerBookingLookup(
   res: ApiResponse,
 ) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
   }
@@ -1327,6 +1347,7 @@ export async function handleCustomerRefundRequest(
   res: ApiResponse,
 ) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
   }
@@ -1449,6 +1470,7 @@ export async function handleCustomerSubmitReview(
   res: ApiResponse,
 ) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
   }
@@ -1570,6 +1592,7 @@ export async function handleCustomerSubmitComplaint(
   res: ApiResponse,
 ) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed', correlationId });
   }

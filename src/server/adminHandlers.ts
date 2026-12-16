@@ -5,6 +5,7 @@ import {
   getHeader,
   getQueryParam,
   parseJsonBody,
+  setNoStoreHeaders,
   type ApiRequest,
   type ApiResponse,
 } from './http.ts';
@@ -269,6 +270,7 @@ async function resolveAdminContext(req: ApiRequest): Promise<AdminAuthContext> {
 
 export async function handleAdminSession(req: ApiRequest, res: ApiResponse) {
   getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -278,6 +280,7 @@ export async function handleAdminSession(req: ApiRequest, res: ApiResponse) {
 
 export async function handleAdminVerifyPin(req: ApiRequest, res: ApiResponse) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed' });
   }
@@ -365,6 +368,7 @@ export async function handleAdminVerifyPin(req: ApiRequest, res: ApiResponse) {
 
 export async function handleAdminLogout(req: ApiRequest, res: ApiResponse) {
   getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Method not allowed' });
   }
@@ -395,6 +399,7 @@ export async function handleAdminLogout(req: ApiRequest, res: ApiResponse) {
 
 export async function handleAdminDashboard(req: ApiRequest, res: ApiResponse) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -484,6 +489,7 @@ export async function handleAdminDashboard(req: ApiRequest, res: ApiResponse) {
 
 export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -825,6 +831,7 @@ export async function handleAdminAction(req: ApiRequest, res: ApiResponse) {
 
 export async function handleAdminReceiptUrl(req: ApiRequest, res: ApiResponse) {
   const correlationId = getCorrelationId(req, res);
+  setNoStoreHeaders(res);
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }

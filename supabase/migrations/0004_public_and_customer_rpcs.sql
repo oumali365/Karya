@@ -220,6 +220,10 @@ BEGIN
         RAISE EXCEPTION 'الحد الأدنى للكراء هو 3 أيام (من 3 إلى 90 يوماً)';
     END IF;
 
+    IF p_delivery_at IS NULL OR p_delivery_at < NOW() - INTERVAL '10 minutes' THEN
+        RAISE EXCEPTION 'تاريخ ووقت استلام السيارة يجب أن يكون في الحاضر أو المستقبل.';
+    END IF;
+
     IF NULLIF(TRIM(COALESCE(p_customer_name, '')), '') IS NULL
        OR LENGTH(v_norm_phone) < 8
        OR LENGTH(v_norm_cin) < 4

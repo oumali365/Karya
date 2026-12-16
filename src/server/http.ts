@@ -41,6 +41,12 @@ export function getCorrelationId(req: ApiRequest, res: ApiResponse): string {
   return correlationId;
 }
 
+export function setNoStoreHeaders(res: ApiResponse): void {
+  res.setHeader('Cache-Control', 'no-store, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+}
+
 export function normalizeIp(raw: string | undefined | null): string {
   if (!raw || typeof raw !== 'string') return 'unknown';
   let value = raw.trim().toLowerCase();
@@ -158,7 +164,8 @@ export function isSecurityConfigError(err: unknown): boolean {
     err instanceof Error &&
     (err.message.includes('[SECURITY ERROR]') ||
       err.message.includes('ADMIN_SESSION_SECRET') ||
-      err.message.includes('RATE_LIMIT_SECRET'))
+      err.message.includes('RATE_LIMIT_SECRET') ||
+      err.message.includes('VOUCHER_SIGNING_SECRET'))
   );
 }
 

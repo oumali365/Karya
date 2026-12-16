@@ -10,11 +10,9 @@ function normalizeMoroccanWhatsApp(raw: string): string {
   return digits;
 }
 
-export const PLATFORM_WHATSAPP_DISPLAY = '0772865632';
-
-export const CONFIGURED_WHATSAPP = normalizeMoroccanWhatsApp(
-  import.meta.env.VITE_SUPPORT_WHATSAPP || PLATFORM_WHATSAPP_DISPLAY,
-);
+const rawEnvWhatsApp = import.meta.env.VITE_SUPPORT_WHATSAPP || '0772865632';
+export const CONFIGURED_WHATSAPP = normalizeMoroccanWhatsApp(rawEnvWhatsApp);
+export const PLATFORM_WHATSAPP_DISPLAY = rawEnvWhatsApp.trim().startsWith('0') ? rawEnvWhatsApp.trim() : '0772865632';
 
 export const DEFAULT_SUPPORT_MESSAGE = encodeURIComponent(
   'مرحباً فريق Karya، أرغب في التواصل بخصوص خدمات المنصة.',
