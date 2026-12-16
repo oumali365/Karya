@@ -310,14 +310,14 @@ describe('Verified Booking Voucher + QR — Rules, Server Security, Migration, a
     expect(validRec.body.verification.customer_phone).toBeNull();
   });
 
-  it('4. Squashed migrations 0001/0004/0005/0008 and SQL test 14 enforce service_role privileges, safe search_path, audit trail, and zero impact on existing data', () => {
+  it('4. Squashed migrations 0001/0004/0005/0008 and SQL suite 06 enforce service_role privileges, safe search_path, audit trail, and zero impact on existing data', () => {
     const migrationsDir = path.resolve(process.cwd(), 'supabase/migrations');
     const m0001 = fs.readFileSync(path.join(migrationsDir, '0001_extensions_and_core_tables.sql'), 'utf8');
     const m0004 = fs.readFileSync(path.join(migrationsDir, '0004_public_and_customer_rpcs.sql'), 'utf8');
     const m0005 = fs.readFileSync(path.join(migrationsDir, '0005_agency_auth_and_fleet_rpcs.sql'), 'utf8');
     const m0008 = fs.readFileSync(path.join(migrationsDir, '0008_permissions_and_security_lockdown.sql'), 'utf8');
     const sqlTest = fs.readFileSync(
-      path.resolve(process.cwd(), 'supabase/test/14_test_booking_voucher_support.sql'),
+      path.resolve(process.cwd(), 'supabase/test/06_test_voucher_and_handover_protocol.sql'),
       'utf8',
     );
 

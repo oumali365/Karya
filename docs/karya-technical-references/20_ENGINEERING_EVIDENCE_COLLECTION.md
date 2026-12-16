@@ -81,10 +81,10 @@ runtime_status: PARTIAL
 
 | المحور | الدليل المثبت | التصنيف | الحد / الملاحظة |
 |---|---|---|---|
-| **جرد المصدر** | `26` Migration (`0001–0026`)، `22` مسار API، `10` وحدات خادم، `23` مكوّن React، `13` وحدة `src/lib/`، `14` إدخالاً في `.env.example`، `seed.sql`/`seed.dev.sql`، و`18` ملفاً في `supabase/test/`. | `SOURCE VERIFIED` | يثبت وجود التنفيذ في المستودع فقط. |
+| **جرد المصدر** | `8` ملفات Migration مُجمَّعة (`0001–0008`)، `22` مسار API، `10` وحدات خادم، `23` مكوّن React، `13` وحدة `src/lib/`، `14` إدخالاً في `.env.example`، `seed.sql`/`seed.dev.sql`، و`7` ملفات في `supabase/test/` (`6` حزم `SQL` + `run_receipt_concurrency.sh`). | `SOURCE VERIFIED` | يثبت وجود التنفيذ في المستودع فقط. |
 | **اختبارات التطبيق (`Vitest`)** | نجاح `31/31` ملف اختبار (`267/267` اختباراً) في التشغيل الكامل `npm test` (شاملاً تدقيق ترحيلات المرحلة الرابعة وعزل `VOUCHER_SIGNING_SECRET` ومسارات `/api/bookings/*`). | `TEST REPORTED` | فحص بيئة محلية؛ لا يثبت التشغيل الحي على Supabase. |
 | **الأنواع والبناء والخادم المحلي** | نجاح `npm run lint` (`tsc --noEmit`) و`npm run build` (`vite build`)، واستجابة `GET /api/health?check=db` (`200` مع إرجاع `databaseReachable: false` لعدم ضبط الأسرار محلياً). | `TEST REPORTED` | فحص بيئة محلية؛ لا يثبت النشر السحابي أو اتصال القاعدة الجديدة. |
-| **اختبارات SQL (`supabase/test/`)** | `16` ملف اختبار مرقّماً (`01–15` مع تكرار `03_`) + `phase_receipt_atomic_contract.sql` و`run_receipt_concurrency.sh` محدّثة ومتوافقة مع `0026`. | `UNVERIFIED` محلياً | لم تُشغّل محلياً لعدم توفر `psql` وSupabase CLI في بيئة التشغيل؛ تُختبر عبر `CI` المعزول. |
+| **اختبارات SQL (`supabase/test/`)** | `6` حزم اختبار `SQL` مجمّعة (`01–06`) + `run_receipt_concurrency.sh` محدّثة ومتوافقة مع السلسلة المُجمَّعة `0001–0008`. | `UNVERIFIED` محلياً | لم تُشغّل محلياً لعدم توفر `psql` وSupabase CLI في بيئة التشغيل؛ تُختبر عبر `CI` المعزول. |
 | **قاعدة Supabase الجديدة المستهدفة** | تم إنشاء مشروع Supabase مستقل جديد وفارغ؛ لم تُطبَّق عليه الترحيلات أو البذور أو المشرف الأول بعد. | `UNVERIFIED` / `PENDING OWNER ACTION` | لا يُعتمد جاهزاً للإنتاج قبل التطبيق واجتياز فحوص القراءة فقط و`E2E`. |
 
 ### 4.2 السجل التاريخي الموجز (للمرجعية)

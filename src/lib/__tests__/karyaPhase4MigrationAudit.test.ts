@@ -93,39 +93,54 @@ describe('Phase 4 Step 1 — Squashed SQL Migrations 0001–0008 Audit & Lockdow
     );
   });
 
-  it('4. Repairs SQL integration tests 05, 06, 12, and 15 to match schema & 0008 lockdown', () => {
-    const sql05 = fs.readFileSync(
-      path.join(TESTS_DIR, '05_test_platform_invariants_and_rpcs.sql'),
+  it('4. Keeps sequential 01–06 squashed SQL test suites + concurrency runner aligned with 0001–0008 contracts', () => {
+    const testEntries = fs.readdirSync(TESTS_DIR).sort();
+    const sqlFiles = testEntries.filter((f) => f.endsWith('.sql'));
+    expect(sqlFiles).toHaveLength(6);
+    expect(testEntries).toContain('run_receipt_concurrency.sh');
+
+    for (let i = 1; i <= 6; i++) {
+      const prefix = String(i).padStart(2, '0') + '_test_';
+      const file = sqlFiles[i - 1];
+      expect(file?.startsWith(prefix)).toBe(true);
+      const sql = fs.readFileSync(path.join(TESTS_DIR, file!), 'utf8');
+      expect(sql).toMatch(/^\s*BEGIN;/m);
+      expect(sql).toMatch(/ROLLBACK;\s*$/m);
+      expect(sql).toContain('ASSERT');
+    }
+
+    const sql04 = fs.readFileSync(
+      path.join(TESTS_DIR, '04_test_platform_catalog_and_invariants.sql'),
       'utf8',
     );
-    expect(sql05).toContain("to_regprocedure('public.submit_payment_receipt(uuid,text,uuid,text,text)') IS NULL");
-    expect(sql05).toContain("NOT has_function_privilege('anon', 'public.create_booking(");
-    expect(sql05).toContain("has_function_privilege('service_role', 'public.create_booking(");
+    expect(sql04).toContain("to_regprocedure('public.submit_payment_receipt(uuid,text,uuid,text,text)') IS NULL");
+    expect(sql04).toContain("NOT has_function_privilege('anon', 'public.create_booking(");
+    expect(sql04).toContain("has_function_privilege('service_role', 'public.create_booking(");
+
+    const sql03 = fs.readFileSync(
+      path.join(TESTS_DIR, '03_test_security_rls_and_permissions.sql'),
+      'utf8',
+    );
+    expect(sql03).toContain('T6.0 Expected insufficient_privilege for anon create_booking');
+    expect(sql03).toContain("EXECUTE 'SET LOCAL ROLE service_role';");
+
+    const sql02 = fs.readFileSync(
+      path.join(TESTS_DIR, '02_test_financial_and_deposit_hardening.sql'),
+      'utf8',
+    );
+    expect(sql02).toContain("to_regprocedure('public.submit_payment_receipt(uuid,text,uuid,text,text,text,text,text)') IS NULL");
+    expect(sql02).toContain('public.submit_payment_receipt_atomic(');
 
     const sql06 = fs.readFileSync(
-      path.join(TESTS_DIR, '06_test_permissions_and_rls_audit.sql'),
+      path.join(TESTS_DIR, '06_test_voucher_and_handover_protocol.sql'),
       'utf8',
     );
-    expect(sql06).toContain('T6.0 Expected insufficient_privilege for anon create_booking');
-    expect(sql06).toContain("EXECUTE 'SET LOCAL ROLE service_role';");
-
-    const sql12 = fs.readFileSync(
-      path.join(TESTS_DIR, '12_test_transfer_data_required.sql'),
-      'utf8',
-    );
-    expect(sql12).toContain("to_regprocedure('public.submit_payment_receipt(uuid,text,uuid,text,text,text,text,text)') IS NULL");
-    expect(sql12).toContain('public.submit_payment_receipt_atomic(');
-
-    const sql15 = fs.readFileSync(
-      path.join(TESTS_DIR, '15_test_handover_protocol_support.sql'),
-      'utf8',
-    );
-    expect(sql15).not.toContain('start_date');
-    expect(sql15).not.toContain('end_date');
-    expect(sql15).not.toContain('rental_amount');
-    expect(sql15).toContain('catalog_id');
-    expect(sql15).toContain('primary_image_url');
-    expect(sql15).toContain('customer_cin');
-    expect(sql15).toContain('agency_verified');
+    expect(sql06).not.toContain('start_date');
+    expect(sql06).not.toContain('end_date');
+    expect(sql06).not.toContain('rental_amount');
+    expect(sql06).toContain('catalog_id');
+    expect(sql06).toContain('primary_image_url');
+    expect(sql06).toContain('customer_cin');
+    expect(sql06).toContain('agency_verified');
   });
 });

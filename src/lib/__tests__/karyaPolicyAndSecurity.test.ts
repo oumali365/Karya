@@ -547,26 +547,25 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(m0008Lockdown).toContain('TO service_role');
 
     const sqlTest1 = fs.readFileSync(
-      path.join(rootDir, 'supabase/test/01_test_booking_lifecycle.sql'),
+      path.join(rootDir, 'supabase/test/01_test_booking_lifecycle_and_exclusions.sql'),
       'utf8',
     );
     expect(sqlTest1).toContain('ASSERT');
 
     const sqlTest2 = fs.readFileSync(
-      path.join(rootDir, 'supabase/test/02_test_financial_hardening.sql'),
+      path.join(rootDir, 'supabase/test/02_test_financial_and_deposit_hardening.sql'),
       'utf8',
     );
     expect(sqlTest2).toContain('bookings_settlement_equation_check');
   });
 
-  it('validates the complete 5-part SQL verification test suite (01 to 05)', () => {
+  it('validates the squashed SQL verification test suites (01 to 04 core invariants)', () => {
     const rootDir = process.cwd();
     const testFiles = [
-      '01_test_booking_lifecycle.sql',
-      '02_test_financial_hardening.sql',
-      '03_test_security_and_rls.sql',
-      '04_test_double_booking_and_exclusions.sql',
-      '05_test_platform_invariants_and_rpcs.sql',
+      '01_test_booking_lifecycle_and_exclusions.sql',
+      '02_test_financial_and_deposit_hardening.sql',
+      '03_test_security_rls_and_permissions.sql',
+      '04_test_platform_catalog_and_invariants.sql',
     ];
 
     for (const fileName of testFiles) {
@@ -580,22 +579,26 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
       expect(content).toContain('ASSERT');
     }
 
-    // 01: Booking Lifecycle State Machine
-    const sql1 = fs.readFileSync(path.join(rootDir, 'supabase/test/01_test_booking_lifecycle.sql'), 'utf8');
+    // 01: Booking Lifecycle State Machine & GiST Exclusions
+    const sql1 = fs.readFileSync(path.join(rootDir, 'supabase/test/01_test_booking_lifecycle_and_exclusions.sql'), 'utf8');
     expect(sql1).toContain('transition_booking_status');
     expect(sql1).toContain('trg_guard_booking_update');
     expect(sql1).toContain('booking_status_history');
+    expect(sql1).toContain('btree_gist');
+    expect(sql1).toContain('bookings_no_overlapping_active_dates');
+    expect(sql1).toContain('trg_bookings_compute_return_at');
+    expect(sql1).toContain('exclusion_violation');
 
-    // 02: Financial Hardening & Settlements
-    const sql2 = fs.readFileSync(path.join(rootDir, 'supabase/test/02_test_financial_hardening.sql'), 'utf8');
+    // 02: Financial Hardening, Settlements & Deposit Policy
+    const sql2 = fs.readFileSync(path.join(rootDir, 'supabase/test/02_test_financial_and_deposit_hardening.sql'), 'utf8');
     expect(sql2).toContain('bookings_settlement_equation_check');
     expect(sql2).toContain('uniq_booking_bank_transfer_ref');
     expect(sql2).toContain('settle_booking_internal');
     expect(sql2).toContain('admin_reject_payment');
     expect(sql2).toContain('admin_resolve_dispute');
 
-    // 03: Security & RLS Verification
-    const sql3 = fs.readFileSync(path.join(rootDir, 'supabase/test/03_test_security_and_rls.sql'), 'utf8');
+    // 03: Security, RLS & Permissions Verification
+    const sql3 = fs.readFileSync(path.join(rootDir, 'supabase/test/03_test_security_rls_and_permissions.sql'), 'utf8');
     expect(sql3).toContain('relrowsecurity');
     expect(sql3).toContain('payment-receipts');
     expect(sql3).toContain('car-photos');
@@ -604,23 +607,16 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
     expect(sql3).toContain('customer_access_token_hash');
     expect(sql3).toContain('recipient_rib');
 
-    // 04: Double-Booking & GiST Exclusions
-    const sql4 = fs.readFileSync(path.join(rootDir, 'supabase/test/04_test_double_booking_and_exclusions.sql'), 'utf8');
-    expect(sql4).toContain('btree_gist');
-    expect(sql4).toContain('bookings_no_overlapping_active_dates');
-    expect(sql4).toContain('trg_bookings_compute_return_at');
-    expect(sql4).toContain('exclusion_violation');
-
-    // 05: Platform Invariants & Public RPC Grants + Catalog Enforcement
-    const sql5 = fs.readFileSync(path.join(rootDir, 'supabase/test/05_test_platform_invariants_and_rpcs.sql'), 'utf8');
-    expect(sql5).toContain('platform_settings');
-    expect(sql5).toContain('trg_enforce_car_deposit_policy');
-    expect(sql5).toContain('trg_car_catalog_max_limit');
-    expect(sql5).toContain('bookings_days_check');
-    expect(sql5).toContain('get_nearby_cars');
-    expect(sql5).toContain('create_booking');
-    expect(sql5).toContain('agency_add_catalog_car');
-    expect(sql5).toContain('enforce_agency_car_catalog_integrity');
+    // 04: Platform Invariants, Public/Server RPC Grants & Catalog Enforcement
+    const sql4 = fs.readFileSync(path.join(rootDir, 'supabase/test/04_test_platform_catalog_and_invariants.sql'), 'utf8');
+    expect(sql4).toContain('platform_settings');
+    expect(sql4).toContain('trg_enforce_car_deposit_policy');
+    expect(sql4).toContain('trg_car_catalog_max_limit');
+    expect(sql4).toContain('bookings_days_check');
+    expect(sql4).toContain('get_nearby_cars');
+    expect(sql4).toContain('create_booking');
+    expect(sql4).toContain('agency_add_catalog_car');
+    expect(sql4).toContain('enforce_agency_car_catalog_integrity');
 
     // Catalog Source Enforcement & Agency Car DB Integrity (squashed across 0001/0002/0005/0006)
     const m0001 = fs.readFileSync(
@@ -746,8 +742,8 @@ describe('Phase 2 Copy Polish & Phase 3 Supabase Migration/RLS Invariants', () =
       );
     }
 
-    // 06: Track A SQL Permissions & RLS Audit Suite (T1..T6)
-    const sql6Path = path.join(rootDir, 'supabase/test/06_test_permissions_and_rls_audit.sql');
+    // 03: Track A SQL Security, Permissions & RLS Audit Suite (T1..T6)
+    const sql6Path = path.join(rootDir, 'supabase/test/03_test_security_rls_and_permissions.sql');
     expect(fs.existsSync(sql6Path)).toBe(true);
     const sql6 = fs.readFileSync(sql6Path, 'utf8');
     expect(sql6).toMatch(/^\s*BEGIN;/m);

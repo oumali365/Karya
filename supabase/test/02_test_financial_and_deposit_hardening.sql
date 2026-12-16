@@ -1,8 +1,14 @@
 -- ============================================================================
--- Karya SQL Test Suite: 02_test_financial_hardening.sql
--- Financial Hardening, Settlement Equation Conservation & Dispute Resolutions
+-- Karya Core SQL Test Suite 02: Financial Hardening, Deposits & Receipt Contract
+-- Consolidates settlement conservation, transfer reference uniqueness, dispute
+-- resolution, partner deposit bounds/snapshotting, transfer field validation,
+-- and the atomic receipt security contract.
 -- ============================================================================
 BEGIN;
+
+-- ============================================================================
+-- PART A: Settlement Conservation, Transfer Uniqueness & Dispute Resolution
+-- ============================================================================
 
 -- Test 1: Verify settlement equation check constraint & transfer reference index existence
 DO $$
@@ -53,7 +59,6 @@ DECLARE
     v_booking public.bookings;
     v_failed BOOLEAN := false;
 BEGIN
-    -- Setup test agency, catalog model, and car
     INSERT INTO public.agencies (name, phone, city, verification_status)
     VALUES ('وكالة اختبار المالية', '0611002233', 'Casablanca', 'verified')
     RETURNING id INTO v_agency_id;
@@ -75,7 +80,6 @@ BEGIN
     )
     RETURNING id INTO v_car_id;
 
-    -- Create test booking: total 1200 DH, commission 120 DH (10%), payout 1080 DH (90%)
     INSERT INTO public.bookings (
         booking_code, agency_id, agency_car_id, customer_name, customer_cin,
         customer_phone, customer_license_number, customer_license_issue_date,
@@ -138,7 +142,6 @@ BEGIN
         RETURNING id INTO v_bank_id;
     END IF;
 
-    -- Insert first booking with transfer reference REF-MOROCCO-7788
     INSERT INTO public.bookings (
         booking_code, agency_id, agency_car_id, customer_name, customer_cin,
         customer_phone, customer_license_number, customer_license_issue_date,
@@ -155,7 +158,6 @@ BEGIN
     )
     RETURNING id INTO v_booking_id_1;
 
-    -- Insert second booking with DUPLICATE transfer reference on same bank
     BEGIN
         INSERT INTO public.bookings (
             booking_code, agency_id, agency_car_id, customer_name, customer_cin,
@@ -205,10 +207,9 @@ BEGIN
     )
     RETURNING id INTO v_booking_id;
 
-    -- Temporarily set admin context to execute admin_reject_payment
     PERFORM set_config('karya.server_admin_verified', 'on', true);
-
     PERFORM public.admin_reject_payment(v_booking_id, 'صورة الوصل غير واضحة');
+    PERFORM set_config('karya.server_admin_verified', 'off', true);
 
     SELECT * INTO v_booking FROM public.bookings WHERE id = v_booking_id;
     ASSERT v_booking.status = 'pending_payment', 'Test 5.1 Failed: Status must return to pending_payment on receipt rejection';
@@ -255,12 +256,252 @@ BEGIN
 
     -- Mark payout sent and verify final settlement
     PERFORM public.admin_mark_payout_sent(v_payout.id, NULL, NULL, 'TX-REFUND-4433');
+    PERFORM set_config('karya.server_admin_verified', 'off', true);
 
     SELECT * INTO v_booking FROM public.bookings WHERE id = v_booking_id;
     ASSERT v_booking.status = 'refunded', 'Test 6.3 Failed: Booking status must be refunded after payout sent';
     ASSERT v_booking.settled_at IS NOT NULL, 'Test 6.4 Failed: settled_at must be populated after payout sent';
     ASSERT v_booking.refunded_amount = 40.00 AND v_booking.retained_commission_amount = 50.00,
         'Test 6.5 Failed: Split settlement amounts mismatch';
+END $$;
+
+-- ============================================================================
+-- PART B: Partner Deposit Policy (0 to 3000 MAD, decimals & booking snapshot)
+-- ============================================================================
+
+INSERT INTO public.platform_settings (id)
+VALUES (1)
+ON CONFLICT (id) DO NOTHING;
+
+-- Isolate the test from a lower production/admin-configured cap.
+UPDATE public.platform_settings
+SET max_deposit_amount = 3000
+WHERE id = 1;
+
+DO $$
+DECLARE
+    v_agency_id UUID;
+    v_car_id UUID;
+    v_catalog_id UUID;
+    v_booking_id UUID;
+    v_rejected BOOLEAN;
+    v_amount NUMERIC(10,2);
+    v_invalid_amount NUMERIC(10,2);
+    v_booking_deposit NUMERIC(10,2);
+    v_model TEXT;
+BEGIN
+    INSERT INTO public.agencies (name, phone, city, verification_status)
+    VALUES (
+        'وكالة اختبار سياسة الضمانة',
+        'DEP-' || SUBSTRING(REPLACE(gen_random_uuid()::TEXT, '-', '') FROM 1 FOR 8),
+        'Casablanca',
+        'verified'
+    )
+    RETURNING id INTO v_agency_id;
+
+    FOREACH v_amount IN ARRAY ARRAY[0.00, 1500.50, 2375.00, 3000.00]::NUMERIC[] LOOP
+        v_model := 'Deposit-' || v_amount::TEXT;
+        INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+        VALUES ('TestBrand', v_model, 'Test', 5, 'diesel', 'manual')
+        RETURNING id INTO v_catalog_id;
+
+        INSERT INTO public.agency_cars (
+            agency_id, catalog_id, brand, model, daily_price, deposit_amount,
+            city, primary_image_url
+        )
+        VALUES (
+            v_agency_id, v_catalog_id, 'TestBrand', v_model,
+            250.00, v_amount, 'Casablanca', 'https://example.com/test-car.jpg'
+        )
+        RETURNING id INTO v_car_id;
+    END LOOP;
+
+    FOREACH v_invalid_amount IN ARRAY ARRAY[-0.01, 3000.01]::NUMERIC[] LOOP
+        v_model := 'Invalid-' || v_invalid_amount::TEXT;
+        INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+        VALUES ('TestBrand', v_model, 'Test', 5, 'diesel', 'manual')
+        RETURNING id INTO v_catalog_id;
+
+        v_rejected := false;
+        BEGIN
+            INSERT INTO public.agency_cars (
+                agency_id, catalog_id, brand, model, daily_price, deposit_amount,
+                city, primary_image_url
+            )
+            VALUES (
+                v_agency_id, v_catalog_id, 'TestBrand', v_model,
+                250.00, v_invalid_amount, 'Casablanca', 'https://example.com/test-car.jpg'
+            );
+        EXCEPTION
+            WHEN check_violation THEN
+                v_rejected := true;
+        END;
+
+        ASSERT v_rejected,
+            'Deposit policy must reject invalid amount: ' || v_invalid_amount::TEXT;
+    END LOOP;
+
+    SELECT id INTO v_car_id
+    FROM public.agency_cars
+    WHERE agency_id = v_agency_id
+      AND deposit_amount = 1500.50
+    LIMIT 1;
+
+    v_rejected := false;
+    BEGIN
+        UPDATE public.agency_cars
+        SET deposit_amount = -1
+        WHERE id = v_car_id;
+    EXCEPTION
+        WHEN check_violation THEN
+            v_rejected := true;
+    END;
+    ASSERT v_rejected, 'Deposit policy must reject a negative deposit update.';
+
+    INSERT INTO public.bookings (
+        booking_code, agency_car_id, agency_id, customer_name, customer_cin,
+        customer_phone, days, daily_price, deposit_amount, delivery_at, return_at,
+        total_amount, commission_rate, commission_amount, agency_payout_amount, status
+    )
+    VALUES (
+        'KRY-DEP-' || SUBSTRING(REPLACE(gen_random_uuid()::TEXT, '-', '') FROM 1 FOR 8),
+        v_car_id, v_agency_id, 'Test Customer', 'DEP-CIN-01', '0661000000',
+        3, 250, 1, NOW() + INTERVAL '5 days', NOW() + INTERVAL '8 days',
+        750, 0.10, 75, 675, 'pending_payment'
+    )
+    RETURNING id, deposit_amount INTO v_booking_id, v_booking_deposit;
+
+    ASSERT v_booking_id IS NOT NULL AND v_booking_deposit = 1500.50,
+        'Booking must copy the linked car deposit instead of trusting client input.';
+END $$;
+
+-- ============================================================================
+-- PART C: Atomic Payment Receipt Contract & Transfer Validation
+-- ============================================================================
+
+DO $$
+DECLARE
+    v_definition TEXT;
+    v_reference_rejected BOOLEAN := false;
+    v_sender_rejected BOOLEAN := false;
+    v_proc RECORD;
+    v_table_rls BOOLEAN;
+    v_legacy RECORD;
+BEGIN
+    ASSERT to_regprocedure('public.submit_payment_receipt(uuid,text,uuid,text,text)') IS NULL,
+        'Test C.1.0 Failed: legacy 5-arg submit_payment_receipt must be dropped';
+    ASSERT to_regprocedure('public.submit_payment_receipt(uuid,text,uuid,text,text,text,text,text)') IS NULL,
+        'Test C.1.0b Failed: legacy 8-arg submit_payment_receipt must be dropped';
+
+    SELECT p.oid, p.prosecdef, p.proconfig, p.proacl, p.proowner
+      INTO v_proc
+      FROM pg_catalog.pg_proc AS p
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+     WHERE p.oid = pg_catalog.to_regprocedure(
+         'public.submit_payment_receipt_atomic(uuid, text, text, uuid, text, text, text, text, text, text)'
+     );
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Atomic receipt RPC signature is missing';
+    END IF;
+    IF NOT v_proc.prosecdef THEN
+        RAISE EXCEPTION 'Atomic receipt RPC must be SECURITY DEFINER';
+    END IF;
+    IF NOT ('search_path=pg_catalog, public' = ANY(v_proc.proconfig)) THEN
+        RAISE EXCEPTION 'Atomic receipt RPC search_path is not pinned safely: %', v_proc.proconfig;
+    END IF;
+    IF NOT ('lock_timeout=2s' = ANY(v_proc.proconfig))
+       OR NOT ('statement_timeout=8s' = ANY(v_proc.proconfig)) THEN
+        RAISE EXCEPTION 'Atomic receipt RPC timeout settings are missing: %', v_proc.proconfig;
+    END IF;
+
+    IF pg_catalog.has_function_privilege('anon', v_proc.oid, 'EXECUTE')
+       OR pg_catalog.has_function_privilege('authenticated', v_proc.oid, 'EXECUTE')
+       OR EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(v_proc.proacl, pg_catalog.acldefault('f', v_proc.proowner))) AS acl WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE') THEN
+        RAISE EXCEPTION 'Atomic receipt RPC must not be executable by PUBLIC/anon/authenticated';
+    END IF;
+    IF NOT pg_catalog.has_function_privilege('service_role', v_proc.oid, 'EXECUTE') THEN
+        RAISE EXCEPTION 'service_role must be able to execute the atomic receipt RPC';
+    END IF;
+
+    SELECT c.relrowsecurity
+      INTO v_table_rls
+      FROM pg_catalog.pg_class AS c
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public'
+       AND c.relname = 'booking_receipt_submissions';
+    IF v_table_rls IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'Receipt submissions table must have RLS enabled';
+    END IF;
+
+    IF pg_catalog.has_table_privilege('anon', 'public.booking_receipt_submissions', 'SELECT')
+       OR pg_catalog.has_table_privilege('authenticated', 'public.booking_receipt_submissions', 'SELECT')
+       OR pg_catalog.has_table_privilege('service_role', 'public.booking_receipt_submissions', 'SELECT') THEN
+        RAISE EXCEPTION 'Receipt submissions table must not be directly readable by API roles';
+    END IF;
+
+    SELECT p.oid, p.proacl, p.proowner INTO v_legacy
+      FROM pg_catalog.pg_proc AS p
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+     WHERE p.oid = pg_catalog.to_regprocedure(
+         'public.submit_payment_receipt(uuid, text, uuid, text, text, text, text, text)'
+     );
+
+    IF FOUND AND (
+       pg_catalog.has_function_privilege('anon', v_legacy.oid, 'EXECUTE')
+       OR pg_catalog.has_function_privilege('authenticated', v_legacy.oid, 'EXECUTE')
+       OR pg_catalog.has_function_privilege('service_role', v_legacy.oid, 'EXECUTE')
+       OR EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(v_legacy.proacl, pg_catalog.acldefault('f', v_legacy.proowner))) AS acl WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE')
+    ) THEN
+        RAISE EXCEPTION 'Legacy receipt RPC remains executable';
+    END IF;
+
+    SELECT pg_get_functiondef(v_proc.oid) INTO v_definition;
+
+    ASSERT position('v_clean_ref = ''''' IN v_definition) > 0,
+        'Test C.1.1 Failed: submit_payment_receipt_atomic must reject an empty normalized transfer reference';
+    ASSERT position('v_clean_sender = ''''' IN v_definition) > 0,
+        'Test C.1.2 Failed: submit_payment_receipt_atomic must reject an empty normalized sender name';
+    ASSERT position('booking_receipt_submissions' IN v_definition) > 0,
+        'Test C.1.3 Failed: submit_payment_receipt_atomic must use atomic submission ledger';
+
+    BEGIN
+        PERFORM public.submit_payment_receipt_atomic(
+            gen_random_uuid(),
+            'KRY-TRANSFER01',
+            repeat('a', 64),
+            gen_random_uuid(),
+            'receipts/KRY-TRANSFER01/11111111-1111-4111-8111-111111111111.png',
+            repeat('b', 64),
+            repeat('c', 64),
+            '   ',
+            'Test Sender',
+            'bank'
+        );
+    EXCEPTION WHEN OTHERS THEN
+        v_reference_rejected := position('بيانات إرسال وصل الدفع غير صالحة' IN SQLERRM) > 0;
+    END;
+    ASSERT v_reference_rejected,
+        'Test C.2 Failed: whitespace-only transfer reference must be rejected before booking lookup';
+
+    BEGIN
+        PERFORM public.submit_payment_receipt_atomic(
+            gen_random_uuid(),
+            'KRY-TRANSFER01',
+            repeat('a', 64),
+            gen_random_uuid(),
+            'receipts/KRY-TRANSFER01/11111111-1111-4111-8111-111111111111.png',
+            repeat('b', 64),
+            repeat('c', 64),
+            'REF-REQUIRED-001',
+            '   ',
+            'bank'
+        );
+    EXCEPTION WHEN OTHERS THEN
+        v_sender_rejected := position('بيانات إرسال وصل الدفع غير صالحة' IN SQLERRM) > 0;
+    END;
+    ASSERT v_sender_rejected,
+        'Test C.3 Failed: whitespace-only sender name must be rejected before bank or booking lookup';
 END $$;
 
 ROLLBACK;

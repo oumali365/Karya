@@ -26,7 +26,7 @@
 
 ### ج. لماذا حُذفت Migration `0012` التاريخية (`0012_admin_bootstrap_and_verification.sql`) ولا يُسمح باستعادتها؟
 1. كانت تقوم بإدراج مباشر خام داخل `auth.users` متجاوزةً محرك GoTrue في Supabase، مما يترك `auth.identities` وأعمدة الجلسة ناقصة ويُساوي كلمة المرور بـ PIN.
-2. كانت تمنح `EXECUTE` لدالة `audit_admin_readiness()` لدور `authenticated` دون فحص إداري، ما يكشف عدد المسؤولين وبريد مسؤول (`sample_email`) لأي مستخدم عادي ويكسر اختبارات الصلاحيات في `supabase/test/06_test_permissions_and_rls_audit.sql`.
+2. كانت تمنح `EXECUTE` لدالة `audit_admin_readiness()` لدور `authenticated` دون فحص إداري، ما يكشف عدد المسؤولين وبريد مسؤول (`sample_email`) لأي مستخدم عادي ويكسر اختبارات الصلاحيات في `supabase/test/03_test_security_rls_and_permissions.sql`.
 3. كانت تضبط `search_path` بشكل غير مطابق لقواعد التحصين، وتحاول إضافة جداول غير موجودة (`cars`, `agency_payouts`) وبيانات حساسة (`bookings`) إلى `supabase_realtime`.
 
 ---

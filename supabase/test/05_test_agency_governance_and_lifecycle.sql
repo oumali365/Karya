@@ -1,25 +1,18 @@
 -- ============================================================================
--- Karya SQL Test Suite: 07_test_suspended_agency_enforcement.sql
--- Stage 1.1: Suspended Agency Enforcement (Migration 0013)
--- Proves:
---  1. Suspended agency login rejected (verification_status OR restriction_level)
---  2. Existing session token rejected after agency suspension
---  3. All agency operational RPCs rejected via verify_agency_credentials (token & PIN)
---  4. All active agency_sessions revoked atomically on admin suspension
---     (admin_verify_agency, admin_manage_agency_perks, admin_handle_complaint + 3-strike)
---  5. Revoked sessions NOT resurrected after unsuspension; agency must re-login
---  6. Active (verified) agency continues working normally
---  7. Pending agency continues working per current policy (register, login, cars, profile)
---  8. Authorized admin can still manage & lift suspension ONLY via explicit verified
---     (suspended -> pending keeps restriction_level = 'suspended' & remains suspended;
---      suspended -> verified lifts suspension without resurrecting old sessions;
---      normal pending <-> verified transitions preserve non-suspended standing)
---  9. Security invariants: service_role-only grants & search_path without pg_temp
+-- Karya SQL Test Suite: 05_test_agency_governance_and_lifecycle.sql
+-- Consolidated Suite:
+--   Part A: Suspended Agency Enforcement & Session Revocation
+--   Part B: Agency Account Closure Integrity (Disputes & Complaints Guards)
+--   Part C: Agency Car Lifecycle Integrity (FOR UPDATE Serialization & Disputes)
+--   Part D: Agency Profile Lifecycle & Explicit Nullable-Field Clearing
+--   Part E: Agency Logo Support, Path Ownership, Bucket & Audit Trail
+-- (Squashed from 07 + 08 + 09 + 11 + 13)
 -- ============================================================================
 BEGIN;
 
 -- ============================================================================
--- T1: Privilege & search_path Verification for Migration 0013 Functions
+-- Part A: Suspended Agency Enforcement
+-- T1: Privilege & search_path Verification
 -- ============================================================================
 DO $$
 DECLARE
@@ -336,7 +329,7 @@ BEGIN
     END;
     ASSERT v_blocked, 'Scenario 2.a Failed: old session token_a must be rejected after suspension';
 
-    -- Even if an unrevoked token exists for a suspended agency (e.g. legacy/direct update),
+    -- Even if an unrevoked token exists for a suspended agency,
     -- verify_agency_session_token must STILL reject it
     PERFORM public.create_agency_session(v_target_agency.id, 24);
     UPDATE public.agency_sessions SET revoked_at = NULL WHERE agency_id = v_target_agency.id AND token_hash = encode(extensions.digest(v_token_b, 'sha256'), 'hex');
@@ -602,6 +595,525 @@ BEGIN
     WHERE agency_id = v_target_agency.id AND revoked_at IS NULL;
     ASSERT v_active_sess_count = 0,
         'Scenario 4c.5 Failed: 3rd-warning auto-suspension must revoke all active sessions';
+
+    -- Reset admin session flag before subsequent governance blocks
+    PERFORM set_config('karya.server_admin_verified', 'off', true);
+END $$;
+
+-- ============================================================================
+-- Part B: Agency Account Closure Integrity (Disputes & Complaints Guards)
+-- ============================================================================
+DO $$
+DECLARE
+    v_agency_id UUID;
+    v_disputed_booking_id UUID;
+    v_completed_booking_id UUID;
+    v_complaint_id UUID;
+    v_blocked BOOLEAN;
+    v_financial_update_blocked BOOLEAN := false;
+    v_fn_oid REGPROCEDURE;
+    v_search_path TEXT;
+BEGIN
+    v_fn_oid := 'public.agency_delete_account(uuid,text,text)'::REGPROCEDURE;
+
+    ASSERT NOT has_function_privilege('public', v_fn_oid, 'EXECUTE'),
+        'PUBLIC must not execute agency_delete_account';
+    ASSERT NOT has_function_privilege('anon', v_fn_oid, 'EXECUTE'),
+        'anon must not execute agency_delete_account';
+    ASSERT NOT has_function_privilege('authenticated', v_fn_oid, 'EXECUTE'),
+        'authenticated must not execute agency_delete_account';
+    ASSERT has_function_privilege('service_role', v_fn_oid, 'EXECUTE'),
+        'service_role must execute agency_delete_account';
+
+    SELECT cfg INTO v_search_path
+    FROM pg_proc p
+    CROSS JOIN LATERAL unnest(COALESCE(p.proconfig, ARRAY[]::TEXT[])) cfg
+    WHERE p.oid = v_fn_oid AND cfg LIKE 'search_path=%';
+    ASSERT v_search_path = 'search_path=pg_catalog, public, extensions',
+        'agency_delete_account must use the hardened search_path';
+
+    INSERT INTO public.agencies (name, phone, city, pin_hash, verification_status, restriction_level)
+    VALUES (
+        'Stage 1.7 Closure Test',
+        '0661701501',
+        'casablanca',
+        extensions.crypt('7150', extensions.gen_salt('bf')),
+        'verified',
+        'none'
+    )
+    RETURNING id INTO v_agency_id;
+
+    INSERT INTO public.bookings (
+        booking_code, agency_id, customer_name, customer_cin, customer_phone,
+        days, daily_price, deposit_amount, delivery_at, return_at,
+        total_amount, commission_amount, agency_payout_amount, status
+    ) VALUES (
+        'KRY-T7150D', v_agency_id, 'Test Customer', 'TEST7150', '0661701502',
+        3, 300, 0, NOW() + INTERVAL '2 days', NOW() + INTERVAL '5 days',
+        900, 90, 810, 'disputed'
+    )
+    RETURNING id INTO v_disputed_booking_id;
+
+    v_blocked := false;
+    BEGIN
+        PERFORM public.agency_delete_account(v_agency_id, '7150', NULL);
+    EXCEPTION WHEN OTHERS THEN
+        v_blocked := true;
+    END;
+    ASSERT v_blocked,
+        'A disputed booking must block agency account deletion';
+
+    DELETE FROM public.bookings WHERE id = v_disputed_booking_id;
+
+    INSERT INTO public.bookings (
+        booking_code, agency_id, customer_name, customer_cin, customer_phone,
+        days, daily_price, deposit_amount, delivery_at, return_at,
+        total_amount, commission_amount, agency_payout_amount, status
+    ) VALUES (
+        'KRY-T7150C', v_agency_id, 'Test Customer', 'TEST7151', '0661701503',
+        3, 300, 0, NOW() - INTERVAL '10 days', NOW() - INTERVAL '7 days',
+        900, 90, 810, 'completed'
+    )
+    RETURNING id INTO v_completed_booking_id;
+
+    INSERT INTO public.booking_complaints (
+        booking_id, booking_code, agency_id, reporter_role, complaint_type,
+        description, status
+    ) VALUES (
+        v_completed_booking_id, 'KRY-T7150C', v_agency_id, 'customer',
+        'car_condition', 'Stage 1.7 closure guard test', 'open'
+    )
+    RETURNING id INTO v_complaint_id;
+
+    v_blocked := false;
+    BEGIN
+        PERFORM public.agency_delete_account(v_agency_id, '7150', NULL);
+    EXCEPTION WHEN OTHERS THEN
+        v_blocked := true;
+    END;
+    ASSERT v_blocked,
+        'An open complaint must block agency account deletion';
+
+    UPDATE public.booking_complaints
+    SET status = 'under_review'
+    WHERE id = v_complaint_id;
+
+    v_blocked := false;
+    BEGIN
+        PERFORM public.agency_delete_account(v_agency_id, '7150', NULL);
+    EXCEPTION WHEN OTHERS THEN
+        v_blocked := true;
+    END;
+    ASSERT v_blocked,
+        'A complaint under review must block agency account deletion';
+
+    UPDATE public.booking_complaints
+    SET status = 'resolved', resolved_at = NOW()
+    WHERE id = v_complaint_id;
+
+    ASSERT public.agency_delete_account(v_agency_id, '7150', NULL),
+        'Agency deletion should succeed after all blocking obligations are resolved';
+
+    ASSERT NOT EXISTS (SELECT 1 FROM public.agencies WHERE id = v_agency_id),
+        'Agency row should be deleted after successful closure';
+    ASSERT EXISTS (
+        SELECT 1 FROM public.bookings
+        WHERE id = v_completed_booking_id AND agency_id IS NULL
+    ), 'Historical booking should remain after agency closure';
+    ASSERT EXISTS (
+        SELECT 1 FROM public.booking_complaints
+        WHERE id = v_complaint_id AND agency_id IS NULL AND status = 'resolved'
+    ), 'Resolved complaint should remain after agency closure';
+
+    ASSERT COALESCE(current_setting('karya.allow_internal_booking_mutation', true), 'off') <> 'on',
+        'Internal booking mutation flag must be restored after agency closure';
+
+    BEGIN
+        UPDATE public.bookings
+        SET daily_price = daily_price + 1
+        WHERE id = v_completed_booking_id;
+    EXCEPTION WHEN OTHERS THEN
+        v_financial_update_blocked := true;
+    END;
+    ASSERT v_financial_update_blocked,
+        'Booking financial fields must remain protected after agency closure';
+END $$;
+
+-- ============================================================================
+-- Part C: Agency Car Lifecycle Integrity (Row Locking & Disputed Bookings)
+-- ============================================================================
+DO $$
+DECLARE
+    v_agency_id UUID;
+    v_car_id UUID;
+    v_catalog_id UUID;
+    v_booking_id UUID;
+    v_blocked BOOLEAN := false;
+    v_fn_oid REGPROCEDURE;
+    v_search_path TEXT;
+    v_definition TEXT;
+BEGIN
+    v_fn_oid := 'public.agency_delete_car(uuid,text,uuid,text)'::REGPROCEDURE;
+
+    ASSERT NOT has_function_privilege('public', v_fn_oid, 'EXECUTE'),
+        'PUBLIC must not execute agency_delete_car';
+    ASSERT NOT has_function_privilege('anon', v_fn_oid, 'EXECUTE'),
+        'anon must not execute agency_delete_car';
+    ASSERT NOT has_function_privilege('authenticated', v_fn_oid, 'EXECUTE'),
+        'authenticated must not execute agency_delete_car';
+    ASSERT has_function_privilege('service_role', v_fn_oid, 'EXECUTE'),
+        'service_role must execute agency_delete_car';
+
+    SELECT cfg INTO v_search_path
+    FROM pg_proc p
+    CROSS JOIN LATERAL unnest(COALESCE(p.proconfig, ARRAY[]::TEXT[])) cfg
+    WHERE p.oid = v_fn_oid AND cfg LIKE 'search_path=%';
+    ASSERT v_search_path = 'search_path=pg_catalog, public, extensions',
+        'agency_delete_car must use the hardened search_path';
+
+    SELECT pg_get_functiondef(v_fn_oid) INTO v_definition;
+    ASSERT v_definition ILIKE '%FOR UPDATE%',
+        'agency_delete_car must lock the car row before checking bookings';
+    ASSERT v_definition ILIKE '%''disputed''%',
+        'agency_delete_car must treat disputed bookings as blocking';
+
+    INSERT INTO public.agencies (name, phone, city, pin_hash, verification_status, restriction_level)
+    VALUES (
+        'Stage 1.8 Car Lifecycle Test',
+        '0661801601',
+        'casablanca',
+        extensions.crypt('8160', extensions.gen_salt('bf')),
+        'verified',
+        'none'
+    )
+    RETURNING id INTO v_agency_id;
+
+    INSERT INTO public.car_catalog (
+        brand, model, category, seats, default_fuel, default_transmission
+    ) VALUES (
+        'Karya Stage 1.8', 'Logan Stage 1.8', 'Économique', 5, 'diesel', 'manual'
+    )
+    RETURNING id INTO v_catalog_id;
+
+    INSERT INTO public.agency_cars (
+        agency_id, catalog_id, brand, model, model_year, fuel_type, transmission,
+        seats, primary_image_url, daily_price, deposit_amount, city, status
+    ) VALUES (
+        v_agency_id, v_catalog_id, 'Karya Stage 1.8', 'Logan Stage 1.8', 2025, 'diesel', 'manual',
+        5, 'https://example.invalid/stage-18.jpg', 300, 0, 'casablanca', 'available'
+    )
+    RETURNING id INTO v_car_id;
+
+    INSERT INTO public.bookings (
+        booking_code, agency_car_id, agency_id,
+        customer_name, customer_cin, customer_phone,
+        days, daily_price, deposit_amount, delivery_at, return_at,
+        total_amount, commission_amount, agency_payout_amount, status
+    ) VALUES (
+        'KRY-T8160D', v_car_id, v_agency_id,
+        'Test Customer', 'TEST8160', '0661801602',
+        3, 300, 0, NOW() + INTERVAL '2 days', NOW() + INTERVAL '5 days',
+        900, 90, 810, 'disputed'
+    )
+    RETURNING id INTO v_booking_id;
+
+    BEGIN
+        PERFORM public.agency_delete_car(v_agency_id, '8160', v_car_id, NULL);
+    EXCEPTION WHEN OTHERS THEN
+        v_blocked := true;
+    END;
+
+    ASSERT v_blocked,
+        'A disputed booking must block agency car deletion';
+    ASSERT EXISTS (
+        SELECT 1 FROM public.agency_cars
+        WHERE id = v_car_id AND agency_id = v_agency_id
+    ), 'The car must remain in the agency fleet after blocked deletion';
+
+    DELETE FROM public.bookings WHERE id = v_booking_id;
+    ASSERT public.agency_delete_car(v_agency_id, '8160', v_car_id, NULL),
+        'Car deletion should succeed after the blocking booking is removed';
+    ASSERT NOT EXISTS (SELECT 1 FROM public.agency_cars WHERE id = v_car_id),
+        'Car should be deleted after all blocking bookings are resolved';
+
+    DELETE FROM public.agencies WHERE id = v_agency_id;
+END $$;
+
+-- ============================================================================
+-- Part D: Agency Profile Lifecycle (Explicit NULL Clearing & Complete Snapshot)
+-- ============================================================================
+DO $$
+DECLARE
+    v_agency_id UUID;
+    v_catalog_id UUID;
+    v_car_id UUID;
+    v_session_token TEXT;
+    v_profile JSONB;
+    v_fn REGPROCEDURE;
+    v_search_path TEXT;
+    v_blocked BOOLEAN := false;
+BEGIN
+    v_fn := 'public.agency_update_profile_v2(uuid,text,text,text,double precision,double precision,text,text)'::REGPROCEDURE;
+
+    ASSERT NOT has_function_privilege('public', v_fn, 'EXECUTE'),
+        'PUBLIC must not execute agency_update_profile_v2';
+    ASSERT NOT has_function_privilege('anon', v_fn, 'EXECUTE'),
+        'anon must not execute agency_update_profile_v2';
+    ASSERT NOT has_function_privilege('authenticated', v_fn, 'EXECUTE'),
+        'authenticated must not execute agency_update_profile_v2';
+    ASSERT has_function_privilege('service_role', v_fn, 'EXECUTE'),
+        'service_role must execute agency_update_profile_v2';
+
+    SELECT cfg INTO v_search_path
+    FROM pg_proc p
+    CROSS JOIN LATERAL unnest(COALESCE(p.proconfig, ARRAY[]::TEXT[])) cfg
+    WHERE p.oid = v_fn AND cfg LIKE 'search_path=%';
+    ASSERT v_search_path = 'search_path=pg_catalog, public, extensions',
+        'agency_update_profile_v2 must use the hardened search_path';
+
+    INSERT INTO public.agencies (
+        name, phone, city, pin_hash, verification_status, restriction_level,
+        latitude, longitude, additional_terms, strike_count, commission_override,
+        completed_bookings_count, cancelled_by_agency_count, boost_priority
+    ) VALUES (
+        'Stage 1.6 Profile Test', '0661901401', 'profile-city-old',
+        extensions.crypt('1416', extensions.gen_salt('bf')),
+        'verified', 'none', 33.5, -7.6, 'old additional terms',
+        2, 0.1250, 17, 3, 4
+    )
+    RETURNING id INTO v_agency_id;
+
+    INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+    VALUES ('Karya Profile Test', 'Lifecycle 0014', 'Économique', 5, 'diesel', 'manual')
+    RETURNING id INTO v_catalog_id;
+
+    INSERT INTO public.agency_cars (
+        agency_id, catalog_id, brand, model, model_year, fuel_type, transmission,
+        seats, primary_image_url, daily_price, deposit_amount, city, latitude, longitude, status
+    ) VALUES (
+        v_agency_id, v_catalog_id, 'Karya Profile Test', 'Lifecycle 0014', 2025,
+        'diesel', 'manual', 5, 'https://example.invalid/profile-0014.jpg',
+        300, 0, 'profile-city-old', 33.5, -7.6, 'available'
+    )
+    RETURNING id INTO v_car_id;
+
+    v_session_token := public.create_agency_session(v_agency_id, 1);
+
+    -- The RPC is intentionally callable only by the server's service_role.
+    EXECUTE 'SET LOCAL ROLE service_role';
+    v_profile := public.agency_update_profile_v2(
+        v_agency_id,
+        'Stage 1.6 Updated Profile',
+        '0661901402',
+        'profile-city-new',
+        NULL,
+        NULL,
+        NULL,
+        v_session_token
+    );
+    EXECUTE 'RESET ROLE';
+
+    ASSERT v_profile->>'id' = v_agency_id::TEXT,
+        'returned profile must identify the authenticated agency';
+    ASSERT v_profile->>'name' = 'Stage 1.6 Updated Profile',
+        'returned profile must contain the updated agency name';
+    ASSERT v_profile->>'phone' = '0661901402',
+        'returned profile must contain the updated phone';
+    ASSERT v_profile->>'city' = 'profile-city-new',
+        'returned profile must contain the updated city';
+    ASSERT v_profile->'latitude' = 'null'::JSONB
+       AND v_profile->'longitude' = 'null'::JSONB,
+        'returned profile must preserve explicit NULL coordinates';
+    ASSERT v_profile->'additional_terms' = 'null'::JSONB,
+        'returned profile must preserve explicit NULL additional terms';
+    ASSERT (v_profile->>'strike_count')::INTEGER = 2
+       AND (v_profile->>'completed_bookings_count')::INTEGER = 17
+       AND (v_profile->>'cancelled_by_agency_count')::INTEGER = 3
+       AND (v_profile->>'boost_priority')::INTEGER = 4,
+        'returned profile must include operational metrics';
+    ASSERT (v_profile->>'commission_override')::NUMERIC = 0.1250,
+        'returned profile must include commission override';
+    ASSERT NOT (v_profile ? 'pin_hash'),
+        'returned profile must not expose pin_hash';
+
+    ASSERT EXISTS (
+        SELECT 1 FROM public.agencies
+        WHERE id = v_agency_id
+          AND latitude IS NULL
+          AND longitude IS NULL
+          AND additional_terms IS NULL
+          AND city = 'profile-city-new'
+    ), 'explicit NULL values and city must persist on the agency';
+
+    ASSERT EXISTS (
+        SELECT 1 FROM public.agency_cars
+        WHERE id = v_car_id
+          AND latitude IS NULL
+          AND longitude IS NULL
+          AND city = 'profile-city-new'
+    ), 'agency car location and city must follow the updated agency profile';
+
+    -- Reject half-coordinates rather than persisting an invalid location.
+    EXECUTE 'SET LOCAL ROLE service_role';
+    BEGIN
+        PERFORM public.agency_update_profile_v2(
+            v_agency_id,
+            'Stage 1.6 Updated Profile',
+            '0661901402',
+            'profile-city-new',
+            33.5,
+            NULL,
+            NULL,
+            v_session_token
+        );
+    EXCEPTION WHEN OTHERS THEN
+        v_blocked := true;
+    END;
+    EXECUTE 'RESET ROLE';
+
+    ASSERT v_blocked, 'one-sided latitude/longitude must be rejected';
+END $$;
+
+-- ============================================================================
+-- Part E: Agency Logo Support, Path Ownership, Bucket & Audit Trail
+-- ============================================================================
+DO $$
+DECLARE
+    v_agency_a UUID;
+    v_agency_b UUID;
+    v_catalog_id UUID;
+    v_car_id UUID;
+    v_token_a TEXT;
+    v_fn REGPROCEDURE;
+    v_search_path TEXT;
+    v_valid_logo_a TEXT;
+    v_foreign_logo_b TEXT;
+    v_profile JSONB;
+    v_blocked BOOLEAN := false;
+    v_found_logo TEXT;
+BEGIN
+    v_fn := 'public.agency_set_logo_v1(uuid,text,text)'::REGPROCEDURE;
+
+    ASSERT NOT has_function_privilege('public', v_fn, 'EXECUTE'),
+        'PUBLIC must not execute agency_set_logo_v1';
+    ASSERT NOT has_function_privilege('anon', v_fn, 'EXECUTE'),
+        'anon must not execute agency_set_logo_v1';
+    ASSERT NOT has_function_privilege('authenticated', v_fn, 'EXECUTE'),
+        'authenticated must not execute agency_set_logo_v1';
+    ASSERT has_function_privilege('service_role', v_fn, 'EXECUTE'),
+        'service_role must execute agency_set_logo_v1';
+
+    SELECT cfg INTO v_search_path
+    FROM pg_proc p
+    CROSS JOIN LATERAL unnest(COALESCE(p.proconfig, ARRAY[]::TEXT[])) cfg
+    WHERE p.oid = v_fn AND cfg LIKE 'search_path=%';
+    ASSERT v_search_path = 'search_path=pg_catalog, public, extensions',
+        'agency_set_logo_v1 must use hardened search_path';
+
+    ASSERT EXISTS (
+        SELECT 1 FROM storage.buckets
+        WHERE id = 'agency-logos' AND public = true AND file_size_limit = 2097152
+    ), 'agency-logos bucket must exist with 2MB limit';
+
+    INSERT INTO public.agencies (name, phone, city, pin_hash, verification_status, restriction_level)
+    VALUES (
+        'Logo Agency A', '0661902201', 'Casablanca',
+        extensions.crypt('2201', extensions.gen_salt('bf')),
+        'verified', 'none'
+    )
+    RETURNING id INTO v_agency_a;
+
+    INSERT INTO public.agencies (name, phone, city, pin_hash, verification_status, restriction_level)
+    VALUES (
+        'Logo Agency B', '0661902202', 'Casablanca',
+        extensions.crypt('2202', extensions.gen_salt('bf')),
+        'verified', 'none'
+    )
+    RETURNING id INTO v_agency_b;
+
+    INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+    VALUES ('Karya Logo Test', 'Clio Logo', 'Économique', 5, 'diesel', 'manual')
+    RETURNING id INTO v_catalog_id;
+
+    INSERT INTO public.agency_cars (
+        agency_id, catalog_id, brand, model, model_year, fuel_type, transmission,
+        seats, primary_image_url, daily_price, deposit_amount, city, status
+    ) VALUES (
+        v_agency_a, v_catalog_id, 'Karya Logo Test', 'Clio Logo', 2025,
+        'diesel', 'manual', 5, 'https://example.invalid/logo-car.jpg',
+        280, 0, 'Casablanca', 'available'
+    )
+    RETURNING id INTO v_car_id;
+
+    v_token_a := public.create_agency_session(v_agency_a, 1);
+    v_valid_logo_a := 'logos/' || LOWER(v_agency_a::TEXT) || '/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.webp';
+    v_foreign_logo_b := 'logos/' || LOWER(v_agency_b::TEXT) || '/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.webp';
+
+    -- Valid own logo succeeds and writes audit log
+    EXECUTE 'SET LOCAL ROLE service_role';
+    v_profile := public.agency_set_logo_v1(v_agency_a, v_valid_logo_a, v_token_a);
+    EXECUTE 'RESET ROLE';
+
+    ASSERT v_profile->>'logo_url' = v_valid_logo_a,
+        'agency_set_logo_v1 must return the persisted logo path';
+    ASSERT NOT (v_profile ? 'pin_hash'),
+        'returned profile must never expose pin_hash';
+
+    -- Public search RPC returns agency_logo_url for Agency A
+    SELECT g.agency_logo_url INTO v_found_logo
+    FROM public.get_nearby_cars('Casablanca', NULL, NULL, 50, NULL, 3) g
+    WHERE g.car_id = v_car_id;
+
+    ASSERT v_found_logo = v_valid_logo_a,
+        'get_nearby_cars must return agency_logo_url for the car agency';
+
+    -- Updating profile preserves logo_url
+    EXECUTE 'SET LOCAL ROLE service_role';
+    v_profile := public.agency_update_profile_v2(
+        v_agency_a, 'Logo Agency A Updated', '0661902201', 'Casablanca', NULL, NULL, NULL, v_token_a
+    );
+    EXECUTE 'RESET ROLE';
+    ASSERT v_profile->>'logo_url' = v_valid_logo_a,
+        'agency_update_profile_v2 must preserve existing logo_url';
+
+    -- Reject foreign agency path
+    v_blocked := false;
+    EXECUTE 'SET LOCAL ROLE service_role';
+    BEGIN
+        PERFORM public.agency_set_logo_v1(v_agency_a, v_foreign_logo_b, v_token_a);
+    EXCEPTION WHEN OTHERS THEN
+        v_blocked := true;
+    END;
+    EXECUTE 'RESET ROLE';
+    ASSERT v_blocked, 'agency_set_logo_v1 must reject another agency logo path';
+
+    -- Reject SVG / non-raster schemes
+    v_blocked := false;
+    EXECUTE 'SET LOCAL ROLE service_role';
+    BEGIN
+        PERFORM public.agency_set_logo_v1(
+            v_agency_a,
+            'logos/' || LOWER(v_agency_a::TEXT) || '/cccccccc-cccc-4ccc-8ccc-cccccccccccc.svg',
+            v_token_a
+        );
+    EXCEPTION WHEN OTHERS THEN
+        v_blocked := true;
+    END;
+    EXECUTE 'RESET ROLE';
+    ASSERT v_blocked, 'agency_set_logo_v1 must reject non-raster SVG paths';
+
+    -- Clearing logo sets NULL cleanly
+    EXECUTE 'SET LOCAL ROLE service_role';
+    v_profile := public.agency_set_logo_v1(v_agency_a, NULL, v_token_a);
+    EXECUTE 'RESET ROLE';
+    ASSERT v_profile->'logo_url' = 'null'::JSONB,
+        'agency_set_logo_v1 must allow clearing logo back to NULL';
+
+    ASSERT EXISTS (
+        SELECT 1 FROM public.audit_logs
+        WHERE entity_id = v_agency_a::TEXT
+          AND action = 'agency_logo_updated'
+    ), 'audit_logs must record logo updates';
 END $$;
 
 ROLLBACK;

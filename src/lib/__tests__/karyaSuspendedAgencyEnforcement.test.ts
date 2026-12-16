@@ -1039,8 +1039,8 @@ describe('Stage 1.1 — Suspended Agency Enforcement (Handlers + Migration 0013 
     expect(m0006).toContain("WHEN p_status = 'verified' AND restriction_level = 'suspended' THEN 'none'");
     expect(m0006).toContain("WHEN p_status = 'pending' AND public.is_agency_suspended(verification_status, restriction_level) THEN 'suspended'");
 
-    // SQL test suite 07 exists and covers all required assertions including Stage 1.1.1 transitions
-    const sql07Path = path.join(ROOT_DIR, 'supabase/test/07_test_suspended_agency_enforcement.sql');
+    // Squashed SQL governance test suite 05 exists and covers all required assertions including Stage 1.1.1 transitions
+    const sql07Path = path.join(ROOT_DIR, 'supabase/test/05_test_agency_governance_and_lifecycle.sql');
     expect(fs.existsSync(sql07Path)).toBe(true);
     const sql07 = fs.readFileSync(sql07Path, 'utf8');
     expect(sql07).toMatch(/^\s*BEGIN;/m);

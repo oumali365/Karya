@@ -1,14 +1,155 @@
 -- ============================================================================
--- Karya SQL Test Suite: 06_test_permissions_and_rls_audit.sql (Track A: T1..T6)
--- Audits Migration 0010 zero-trust function grants, table/column privileges,
--- SECURITY DEFINER search_path hardening, MyBookingsView explicit-column safety,
--- and anon customer RPC execution.
+-- Karya Core SQL Test Suite 03: Zero-Trust Security, RLS, Permissions & Sessions
+-- Consolidates RLS verification across all 18 tables, Track A zero-trust ACL &
+-- column_privileges audit (T1..T6), admin_sessions, and rate_limit_buckets tests.
 -- ============================================================================
 BEGIN;
 
 -- ============================================================================
--- T1: Allowlist Audit for ALL non-trigger SECURITY DEFINER functions in public
+-- PART A: Row Level Security (18 Tables), Column Revocations & Storage Buckets
 -- ============================================================================
+
+-- Test A.1: Verify RLS is ENABLED on ALL 18 platform & security tables
+DO $$
+DECLARE
+    v_missing_rls TEXT[];
+    v_expected_tables TEXT[] := ARRAY[
+        'cities',
+        'platform_admins',
+        'platform_banks',
+        'platform_settings',
+        'agencies',
+        'agency_sessions',
+        'car_catalog',
+        'agency_cars',
+        'bookings',
+        'booking_status_history',
+        'idempotency_keys',
+        'payouts',
+        'agency_reviews',
+        'booking_complaints',
+        'audit_logs',
+        'rate_limit_buckets',
+        'admin_sessions',
+        'booking_receipt_submissions'
+    ];
+    t TEXT;
+    v_rls_enabled BOOLEAN;
+BEGIN
+    FOREACH t IN ARRAY v_expected_tables LOOP
+        SELECT c.relrowsecurity INTO v_rls_enabled
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = t;
+
+        IF v_rls_enabled IS NOT TRUE THEN
+            v_missing_rls := array_append(v_missing_rls, t);
+        END IF;
+    END LOOP;
+
+    ASSERT v_missing_rls IS NULL OR array_length(v_missing_rls, 1) = 0,
+        format('Test A.1 Failed: RLS must be enabled on all 18 tables. Missing on: %s', array_to_string(v_missing_rls, ', '));
+END $$;
+
+-- Test A.2: Sensitive column SELECT privileges strictly REVOKED from anon & authenticated
+DO $$
+BEGIN
+    ASSERT NOT has_column_privilege('anon', 'public.agencies', 'pin_hash', 'select'),
+        'Test A.2.1.a Failed: anon must NOT have SELECT on agencies.pin_hash';
+    ASSERT NOT has_column_privilege('authenticated', 'public.agencies', 'pin_hash', 'select'),
+        'Test A.2.1.b Failed: authenticated must NOT have SELECT on agencies.pin_hash';
+    ASSERT NOT has_column_privilege('anon', 'public.agencies', 'bank_rib', 'select'),
+        'Test A.2.1.c Failed: anon must NOT have SELECT on agencies.bank_rib';
+    ASSERT NOT has_column_privilege('authenticated', 'public.agencies', 'bank_rib', 'select'),
+        'Test A.2.1.d Failed: authenticated must NOT have SELECT on agencies.bank_rib';
+
+    ASSERT NOT has_column_privilege('anon', 'public.platform_admins', 'pin_hash', 'select'),
+        'Test A.2.2.a Failed: anon must NOT have SELECT on platform_admins.pin_hash';
+    ASSERT NOT has_column_privilege('authenticated', 'public.platform_admins', 'pin_hash', 'select'),
+        'Test A.2.2.b Failed: authenticated must NOT have SELECT on platform_admins.pin_hash';
+
+    ASSERT NOT has_column_privilege('anon', 'public.bookings', 'customer_refund_rib', 'select'),
+        'Test A.2.3.a Failed: anon must NOT have SELECT on bookings.customer_refund_rib';
+    ASSERT NOT has_column_privilege('authenticated', 'public.bookings', 'customer_refund_rib', 'select'),
+        'Test A.2.3.b Failed: authenticated must NOT have SELECT on bookings.customer_refund_rib';
+    ASSERT NOT has_column_privilege('anon', 'public.bookings', 'customer_access_token_hash', 'select'),
+        'Test A.2.3.c Failed: anon must NOT have SELECT on bookings.customer_access_token_hash';
+    ASSERT NOT has_column_privilege('authenticated', 'public.bookings', 'customer_access_token_hash', 'select'),
+        'Test A.2.3.d Failed: authenticated must NOT have SELECT on bookings.customer_access_token_hash';
+
+    ASSERT NOT has_column_privilege('anon', 'public.payouts', 'recipient_rib', 'select'),
+        'Test A.2.4.a Failed: anon must NOT have SELECT on payouts.recipient_rib';
+    ASSERT NOT has_column_privilege('authenticated', 'public.payouts', 'recipient_rib', 'select'),
+        'Test A.2.4.b Failed: authenticated must NOT have SELECT on payouts.recipient_rib';
+
+    ASSERT NOT has_column_privilege('anon', 'public.agencies', 'phone', 'select'),
+        'Test A.2.5.a Failed: anon must NOT have SELECT on agencies.phone';
+    ASSERT NOT has_column_privilege('anon', 'public.agencies', 'whatsapp_phone', 'select'),
+        'Test A.2.5.b Failed: anon must NOT have SELECT on agencies.whatsapp_phone';
+    ASSERT NOT has_column_privilege('anon', 'public.agencies', 'commercial_register', 'select'),
+        'Test A.2.5.c Failed: anon must NOT have SELECT on agencies.commercial_register';
+END $$;
+
+-- Test A.3: Internal security tables deny direct access to public/anon/authenticated
+DO $$
+BEGIN
+    ASSERT NOT has_table_privilege('anon', 'public.agency_sessions', 'select'),
+        'Test A.3.1 Failed: anon must NOT have SELECT on agency_sessions';
+    ASSERT NOT has_table_privilege('authenticated', 'public.agency_sessions', 'select'),
+        'Test A.3.2 Failed: authenticated must NOT have direct SELECT on agency_sessions';
+
+    ASSERT NOT has_table_privilege('anon', 'public.idempotency_keys', 'select'),
+        'Test A.3.3 Failed: anon must NOT have SELECT on idempotency_keys';
+    ASSERT NOT has_table_privilege('authenticated', 'public.idempotency_keys', 'select'),
+        'Test A.3.4 Failed: authenticated must NOT have direct SELECT on idempotency_keys';
+
+    ASSERT NOT has_table_privilege('anon', 'public.audit_logs', 'insert'),
+        'Test A.3.5 Failed: anon must NOT have direct INSERT on audit_logs';
+    ASSERT NOT has_table_privilege('authenticated', 'public.audit_logs', 'insert'),
+        'Test A.3.6 Failed: authenticated must NOT have direct INSERT on audit_logs';
+
+    ASSERT NOT has_table_privilege('anon', 'public.booking_status_history', 'insert'),
+        'Test A.3.7 Failed: anon must NOT have direct INSERT on booking_status_history';
+    ASSERT NOT has_table_privilege('authenticated', 'public.booking_status_history', 'insert'),
+        'Test A.3.8 Failed: authenticated must NOT have direct INSERT on booking_status_history';
+
+    ASSERT NOT has_table_privilege('anon', 'public.rate_limit_buckets', 'select'),
+        'Test A.3.9 Failed: anon must NOT have SELECT on rate_limit_buckets';
+    ASSERT NOT has_table_privilege('authenticated', 'public.rate_limit_buckets', 'select'),
+        'Test A.3.10 Failed: authenticated must NOT have SELECT on rate_limit_buckets';
+END $$;
+
+-- Test A.4: Storage buckets configuration & privacy enforcement
+DO $$
+DECLARE
+    v_receipts_public BOOLEAN;
+    v_photos_public BOOLEAN;
+    v_logos_public BOOLEAN;
+BEGIN
+    SELECT public INTO v_receipts_public
+    FROM storage.buckets
+    WHERE id = 'payment-receipts';
+    ASSERT v_receipts_public IS FALSE,
+        'Test A.4.1 Failed: payment-receipts storage bucket must be PRIVATE (public = false)';
+
+    SELECT public INTO v_photos_public
+    FROM storage.buckets
+    WHERE id = 'car-photos';
+    ASSERT v_photos_public IS TRUE,
+        'Test A.4.2 Failed: car-photos storage bucket must be PUBLIC (public = true)';
+
+    SELECT public INTO v_logos_public
+    FROM storage.buckets
+    WHERE id = 'agency-logos';
+    ASSERT v_logos_public IS TRUE,
+        'Test A.4.3 Failed: agency-logos storage bucket must be PUBLIC (public = true)';
+END $$;
+
+-- ============================================================================
+-- PART B: Track A Zero-Trust Security Audit (T1..T6)
+-- ============================================================================
+
+-- T1: Allowlist Audit for ALL non-trigger SECURITY DEFINER functions in public
 DO $$
 DECLARE
     v_unexpected_public TEXT[];
@@ -65,7 +206,6 @@ BEGIN
     ASSERT v_unexpected_auth IS NULL,
         format('T1.c Failed: Unexpected SECURITY DEFINER functions executable by authenticated: %s', array_to_string(v_unexpected_auth, ', '));
 
-    -- Verify RLS helper functions retain required grants
     ASSERT has_function_privilege('anon', 'public.is_admin()', 'execute'),
         'T1.d Failed: anon requires EXECUTE on public.is_admin() for RLS policies';
     ASSERT has_function_privilege('authenticated', 'public.is_admin()', 'execute'),
@@ -76,14 +216,15 @@ BEGIN
         'T1.g Failed: authenticated requires EXECUTE on get_agency_verification_status(uuid)';
 END $$;
 
--- ============================================================================
--- T2: Exhaustive service_role-only verification for 16 admin_*, 16 agency_*,
---     6 agency auth/session helpers, and 9 internal/cron/metrics functions
--- ============================================================================
+-- T2: Exhaustive service_role-only verification across all admin, agency, auth/session,
+--     rate-limit, internal/cron/metrics, and server-routed customer/voucher RPCs
 DO $$
 DECLARE
     v_service_only_sigs TEXT[] := ARRAY[
-        -- 16 admin_* functions
+        -- Admin & admin session RPCs (19)
+        'public.register_admin_session(text, timestamp with time zone, text)',
+        'public.revoke_admin_session(text, timestamp with time zone)',
+        'public.cleanup_expired_admin_sessions(integer)',
         'public.admin_get_dashboard_data(text)',
         'public.admin_verify_payment(uuid, text, text)',
         'public.admin_verify_agency(uuid, text, text)',
@@ -100,19 +241,22 @@ DECLARE
         'public.admin_resolve_dispute(uuid, text, numeric, text, text)',
         'public.admin_upsert_platform_bank(uuid, text, text, text, text, text, text, text, integer, boolean, text)',
         'public.admin_toggle_platform_bank(uuid, boolean, text)',
-        -- 6 agency auth/session functions
+        -- Agency auth/session helpers (7)
+        'public.is_agency_suspended(text, text)',
         'public.create_agency_session(uuid, integer)',
         'public.verify_agency_session_token(text)',
         'public.revoke_agency_session(text)',
         'public.verify_agency_credentials(uuid, text, text)',
         'public.register_agency_by_phone(text, text, text, text, double precision, double precision, boolean)',
         'public.login_agency_by_phone(text, text)',
-        -- 16 agency_* functions
+        -- Agency fleet, profile, logo, booking & voucher RPCs (19)
         'public.agency_get_cars(uuid, text, text)',
         'public.agency_add_catalog_car(uuid, text, uuid, text, text, text, text, text, numeric, integer, integer, text, numeric, text)',
         'public.agency_update_car(uuid, text, uuid, numeric, text, numeric, text)',
         'public.agency_delete_car(uuid, text, uuid, text)',
         'public.agency_update_profile(uuid, text, text, text, text, double precision, double precision, text, text)',
+        'public.agency_update_profile_v2(uuid, text, text, text, double precision, double precision, text, text)',
+        'public.agency_set_logo_v1(uuid, text, text)',
         'public.agency_change_pin(uuid, text, text, text)',
         'public.agency_delete_account(uuid, text, text)',
         'public.agency_get_bookings(uuid, text, text)',
@@ -124,17 +268,21 @@ DECLARE
         'public.agency_confirm_car_delivery(uuid, text, uuid, jsonb, text)',
         'public.agency_mark_rental_in_progress(uuid, text, uuid, text)',
         'public.agency_confirm_car_return(uuid, text, uuid, jsonb, boolean, text)',
-        -- 9 internal/cron/metrics functions
+        'public.agency_verify_booking_voucher_v1(uuid, text, text, uuid)',
+        -- Internal, rate-limit, lifecycle, cron & metrics RPCs (12)
         'public.log_audit_event(text, text, text, text, text, jsonb, text)',
         'public.recalculate_agency_trust_score(uuid)',
         'public.verify_admin_pin(text)',
         'public.is_admin_or_pin(text)',
         'public.transition_booking_status(uuid, text, text, text, text, text)',
         'public.settle_booking_internal(uuid, numeric, numeric)',
+        'public.check_rate_limit(text, integer, integer)',
+        'public.reset_rate_limit(text)',
+        'public.cleanup_expired_rate_limits(integer)',
         'public.expire_stale_pending_bookings(integer)',
         'public.auto_complete_returned_bookings(integer)',
         'public.get_operational_metrics()',
-        -- Server-routed customer & voucher RPCs (service_role only after 0021-0026)
+        -- Server-routed customer & voucher RPCs (9)
         'public.create_booking(uuid, text, text, text, integer, timestamp with time zone, uuid, text, text, text, date, text, text)',
         'public.cancel_pending_booking(uuid, text)',
         'public.get_customer_booking_by_phone(text, text)',
@@ -143,8 +291,7 @@ DECLARE
         'public.submit_booking_review(uuid, text, text, integer, text)',
         'public.submit_booking_complaint(uuid, text, text, text, text, text)',
         'public.submit_payment_receipt_atomic(uuid, text, text, uuid, text, text, text, text, text, text)',
-        'public.get_booking_voucher_for_customer_v1(text, text, text)',
-        'public.agency_verify_booking_voucher_v1(uuid, text, text, uuid)'
+        'public.get_booking_voucher_for_customer_v1(text, text, text)'
     ];
     v_sig TEXT;
 BEGIN
@@ -160,25 +307,24 @@ BEGIN
     END LOOP;
 END $$;
 
--- ============================================================================
--- T3: Table & Column Privilege Matrix across ALL 15 tables
--- ============================================================================
+-- T3: Table & Column Privilege Matrix across ALL 18 tables
 DO $$
 DECLARE
-    v_all_tables TEXT[] := ARRAY[
+    v_service_tables TEXT[] := ARRAY[
         'cities', 'platform_admins', 'platform_banks', 'platform_settings',
         'agencies', 'agency_sessions', 'car_catalog', 'agency_cars',
         'bookings', 'booking_status_history', 'idempotency_keys', 'payouts',
-        'agency_reviews', 'booking_complaints', 'audit_logs'
+        'agency_reviews', 'booking_complaints', 'audit_logs',
+        'rate_limit_buckets', 'admin_sessions'
     ];
     v_anon_no_select TEXT[] := ARRAY[
         'platform_admins', 'agency_sessions', 'bookings', 'booking_status_history',
-        'idempotency_keys', 'payouts', 'booking_complaints', 'audit_logs'
+        'idempotency_keys', 'payouts', 'booking_complaints', 'audit_logs',
+        'rate_limit_buckets', 'admin_sessions', 'booking_receipt_submissions'
     ];
     v_t TEXT;
 BEGIN
-    -- Zero direct INSERT/UPDATE/DELETE for anon & authenticated on every table
-    FOREACH v_t IN ARRAY v_all_tables LOOP
+    FOREACH v_t IN ARRAY v_service_tables LOOP
         ASSERT NOT has_table_privilege('anon', 'public.' || v_t, 'insert'),
             format('T3.1.a Failed: anon must NOT INSERT on %s', v_t);
         ASSERT NOT has_table_privilege('anon', 'public.' || v_t, 'update'),
@@ -195,12 +341,19 @@ BEGIN
             format('T3.1.g Failed: service_role must have full privileges on %s', v_t);
     END LOOP;
 
+    -- booking_receipt_submissions has ZERO direct grants even for service_role
+    ASSERT NOT has_table_privilege('anon', 'public.booking_receipt_submissions', 'insert, update, delete'),
+        'T3.1.h Failed: anon must have zero DML on booking_receipt_submissions';
+    ASSERT NOT has_table_privilege('authenticated', 'public.booking_receipt_submissions', 'insert, update, delete'),
+        'T3.1.i Failed: authenticated must have zero DML on booking_receipt_submissions';
+    ASSERT NOT has_table_privilege('service_role', 'public.booking_receipt_submissions', 'select, insert, update, delete'),
+        'T3.1.j Failed: service_role must not hold direct table privileges on booking_receipt_submissions';
+
     FOREACH v_t IN ARRAY v_anon_no_select LOOP
         ASSERT NOT has_table_privilege('anon', 'public.' || v_t, 'select'),
             format('T3.2 Failed: anon must NOT have SELECT on %s', v_t);
     END LOOP;
 
-    -- Sensitive columns denied even after table-level & column-level grants
     ASSERT NOT has_column_privilege('authenticated', 'public.bookings', 'customer_refund_rib', 'select'),
         'T3.3.a Failed: authenticated must NOT select bookings.customer_refund_rib';
     ASSERT NOT has_column_privilege('authenticated', 'public.bookings', 'customer_access_token_hash', 'select'),
@@ -257,7 +410,7 @@ BEGIN
       AND privilege_type = 'SELECT'
       AND (
           grantee = 'PUBLIC'
-          OR table_name IN ('agency_sessions', 'idempotency_keys')
+          OR table_name IN ('agency_sessions', 'admin_sessions', 'idempotency_keys', 'rate_limit_buckets', 'booking_receipt_submissions')
           OR (grantee = 'anon' AND table_name IN ('platform_admins', 'bookings', 'booking_status_history', 'payouts', 'booking_complaints', 'audit_logs'))
           OR (table_name = 'platform_admins' AND column_name = 'pin_hash')
           OR (table_name = 'payouts' AND column_name = 'recipient_rib')
@@ -273,12 +426,10 @@ BEGIN
       );
 
     ASSERT v_unexpected_cols IS NULL,
-        format('T3.5.b Failed: Forbidden column_privileges remain after 0010: %s', array_to_string(v_unexpected_cols, ', '));
+        format('T3.5.b Failed: Forbidden column_privileges remain after 0008: %s', array_to_string(v_unexpected_cols, ', '));
 END $$;
 
--- ============================================================================
 -- T4: search_path Audit for ALL SECURITY DEFINER functions in public
--- ============================================================================
 DO $$
 DECLARE
     v_missing_sp TEXT[];
@@ -315,9 +466,7 @@ BEGIN
         format('T4.b Failed: SECURITY DEFINER functions must not include pg_temp in search_path: %s', array_to_string(v_unsafe_pgtemp, ', '));
 END $$;
 
--- ============================================================================
 -- T5: Runtime Role Simulation (authenticated MyBookingsView + tenant isolation + anon)
--- ============================================================================
 DO $$
 DECLARE
     v_catalog_id UUID;
@@ -375,21 +524,17 @@ BEGIN
         750, 0.1000, 75, 675, v_bank_id, 'pending_payment'
     );
 
-    -- Verify service_role can execute is_admin()
     EXECUTE 'SET LOCAL ROLE service_role';
     SELECT public.is_admin() INTO v_is_adm;
     ASSERT v_is_adm IS FALSE, 'T5.0 Failed: is_admin() must execute cleanly under service_role';
     EXECUTE 'RESET ROLE';
 
-    -- Simulate authenticated Customer A
     PERFORM set_config('request.jwt.claims', json_build_object('sub', v_cust_a::TEXT, 'role', 'authenticated')::TEXT, true);
     EXECUTE 'SET LOCAL ROLE authenticated';
 
     SELECT public.is_admin() INTO v_is_adm;
     ASSERT v_is_adm IS FALSE, 'T5.0b Failed: is_admin() must execute cleanly under authenticated';
 
-    -- Explicit safe column query matching all 24 MyBookingsView bookings columns + embedded agency/car joins
-    -- succeeds & respects tenant isolation
     SELECT COUNT(*), MAX(q.agency_name), MAX(q.car_brand)
     INTO v_count, v_joined_agency, v_joined_brand
     FROM (
@@ -432,7 +577,6 @@ BEGIN
     ASSERT v_count = 1 AND v_joined_agency = 'وكالة T5' AND v_joined_brand = 'T5Brand',
         format('T5.1 Failed: Authenticated Customer A expected 1 isolated booking with joined agency/car, got count=%s', v_count);
 
-    -- Wildcard SELECT * must fail with insufficient_privilege (42501)
     BEGIN
         PERFORM * FROM public.bookings LIMIT 1;
         RAISE EXCEPTION 'T5.2 Expected insufficient_privilege on SELECT * FROM public.bookings';
@@ -441,7 +585,6 @@ BEGIN
             NULL;
     END;
 
-    -- Excluded sensitive columns on bookings must fail with insufficient_privilege (42501)
     BEGIN
         PERFORM receipt_url FROM public.bookings LIMIT 1;
         RAISE EXCEPTION 'T5.2b Expected insufficient_privilege on bookings.receipt_url';
@@ -466,7 +609,6 @@ BEGIN
             NULL;
     END;
 
-    -- Direct UPDATE on agencies must fail with insufficient_privilege
     BEGIN
         UPDATE public.agencies SET trust_score = 100 WHERE id = v_agency_id;
         RAISE EXCEPTION 'T5.3 Expected insufficient_privilege on direct UPDATE public.agencies';
@@ -475,7 +617,6 @@ BEGIN
             NULL;
     END;
 
-    -- Direct SELECT of restricted agencies.commission_override must fail with insufficient_privilege
     BEGIN
         PERFORM commission_override FROM public.agencies LIMIT 1;
         RAISE EXCEPTION 'T5.3b Expected insufficient_privilege on agencies.commission_override';
@@ -484,7 +625,6 @@ BEGIN
             NULL;
     END;
 
-    -- Direct execution of admin_* and agency_* RPCs by authenticated must fail with insufficient_privilege
     BEGIN
         PERFORM public.admin_get_dashboard_data(NULL);
         RAISE EXCEPTION 'T5.3c Expected insufficient_privilege on authenticated admin_get_dashboard_data';
@@ -503,7 +643,6 @@ BEGIN
 
     EXECUTE 'RESET ROLE';
 
-    -- Simulate anon read checks
     PERFORM set_config('request.jwt.claims', '', true);
     EXECUTE 'SET LOCAL ROLE anon';
 
@@ -535,11 +674,7 @@ BEGIN
     EXECUTE 'RESET ROLE';
 END $$;
 
--- ============================================================================
--- T6: Runtime anon Customer RPC Lifecycle (proves internal SECURITY DEFINER
---     calls to log_audit_event / transition_booking_status / trust recalculation
---     continue working after revoking direct EXECUTE from PUBLIC/anon)
--- ============================================================================
+-- T6: Runtime Customer Server-Routed RPC Lifecycle & Idempotent Receipt Flow
 DO $$
 DECLARE
     v_catalog_id UUID;
@@ -581,7 +716,6 @@ BEGIN
     VALUES (v_agency_id, v_catalog_id, 'T6Brand', 'T6Model', 300, 0, 't6-city', 'available', 'https://example.com/t6-car.jpg')
     RETURNING id INTO v_car_id;
 
-    -- Anon cannot directly execute server-routed create_booking after 0026
     PERFORM set_config('request.jwt.claims', '', true);
     EXECUTE 'SET LOCAL ROLE anon';
 
@@ -660,8 +794,6 @@ BEGIN
     ASSERT v_receipt_ok IS TRUE,
         'T6.2 Failed: atomic service-side receipt submission must succeed';
 
-    -- A retry with the same owner/key/payload returns the first committed result,
-    -- even if the client obtained a new upload path after an ambiguous response.
     SELECT public.submit_payment_receipt_atomic(
         v_booking_id,
         v_booking_code,
@@ -678,7 +810,6 @@ BEGIN
     ASSERT v_replay_result ->> 'receiptUrl' = v_receipt_path,
         'T6.2.a Failed: idempotent replay must return the first committed receipt path';
 
-    -- Ownership must be proven before any idempotency result can be disclosed.
     BEGIN
         PERFORM public.submit_payment_receipt_atomic(
             v_booking_id,
@@ -698,7 +829,6 @@ BEGIN
     ASSERT v_wrong_owner_blocked,
         'T6.2.b Failed: invalid customer token hash must block idempotency replay';
 
-    -- A globally reused key with a different payload is a conflict.
     BEGIN
         PERFORM public.submit_payment_receipt_atomic(
             v_booking_id,
@@ -732,7 +862,6 @@ BEGIN
     ASSERT v_db_status = 'payment_uploaded',
         format('T6.2c Failed: expected payment_uploaded in bookings table, got %s', v_db_status);
 
-    -- Complete booking via service/superuser to test service_role submit_booking_review -> recalculate_agency_trust_score
     PERFORM set_config('karya.allow_internal_booking_mutation', 'on', true);
     UPDATE public.bookings SET status = 'payment_verified' WHERE id = v_booking_id;
     UPDATE public.bookings SET status = 'car_delivered' WHERE id = v_booking_id;
@@ -751,6 +880,133 @@ BEGIN
 
     ASSERT v_review_ok IS TRUE,
         'T6.3 Failed: service_role submit_booking_review must succeed and invoke recalculate_agency_trust_score internally';
+END $$;
+
+-- ============================================================================
+-- PART C: Persistent Admin Sessions & Distributed Rate Limiting Engine
+-- ============================================================================
+
+DO $$
+DECLARE
+    v_raw_one TEXT := 'karya-admin-session-raw-token-one';
+    v_raw_two TEXT := 'karya-admin-session-raw-token-two';
+    v_hash_one TEXT := encode(extensions.digest('karya-admin-session-raw-token-one', 'sha256'), 'hex');
+    v_hash_two TEXT := encode(extensions.digest('karya-admin-session-raw-token-two', 'sha256'), 'hex');
+    v_old_hash TEXT := repeat('c', 64);
+    v_recent_hash TEXT := repeat('d', 64);
+    v_live_hash TEXT := repeat('e', 64);
+    v_fn REGPROCEDURE;
+    v_search_path TEXT;
+    v_count INTEGER;
+    v_deleted INTEGER;
+    v_rl_res JSONB;
+BEGIN
+    ASSERT NOT has_table_privilege('public', 'public.admin_sessions', 'SELECT'),
+        'PUBLIC must not read admin_sessions';
+    ASSERT NOT has_table_privilege('anon', 'public.admin_sessions', 'SELECT'),
+        'anon must not read admin_sessions';
+    ASSERT NOT has_table_privilege('authenticated', 'public.admin_sessions', 'SELECT'),
+        'authenticated must not read admin_sessions';
+    ASSERT has_table_privilege('service_role', 'public.admin_sessions', 'SELECT'),
+        'service_role must read admin_sessions';
+    ASSERT has_table_privilege('service_role', 'public.admin_sessions', 'INSERT'),
+        'service_role must insert admin_sessions';
+
+    FOREACH v_fn IN ARRAY ARRAY[
+        'public.register_admin_session(text,timestamptz,text)'::REGPROCEDURE,
+        'public.revoke_admin_session(text,timestamptz)'::REGPROCEDURE,
+        'public.cleanup_expired_admin_sessions(integer)'::REGPROCEDURE,
+        'public.check_rate_limit(text,integer,integer)'::REGPROCEDURE,
+        'public.reset_rate_limit(text)'::REGPROCEDURE,
+        'public.cleanup_expired_rate_limits(integer)'::REGPROCEDURE
+    ] LOOP
+        ASSERT NOT has_function_privilege('public', v_fn, 'EXECUTE'),
+            format('PUBLIC must not execute %s', v_fn);
+        ASSERT NOT has_function_privilege('anon', v_fn, 'EXECUTE'),
+            format('anon must not execute %s', v_fn);
+        ASSERT NOT has_function_privilege('authenticated', v_fn, 'EXECUTE'),
+            format('authenticated must not execute %s', v_fn);
+        ASSERT has_function_privilege('service_role', v_fn, 'EXECUTE'),
+            format('service_role must execute %s', v_fn);
+
+        SELECT cfg INTO v_search_path
+        FROM pg_proc p
+        CROSS JOIN LATERAL unnest(COALESCE(p.proconfig, ARRAY[]::TEXT[])) cfg
+        WHERE p.oid = v_fn AND cfg LIKE 'search_path=%';
+
+        ASSERT v_search_path = 'search_path=pg_catalog, public',
+            format('%s must use the hardened search_path', v_fn);
+    END LOOP;
+
+    EXECUTE 'SET LOCAL ROLE service_role';
+    ASSERT public.register_admin_session(v_hash_one, NOW() + INTERVAL '8 hours', 'pin'),
+        'registration of a valid PIN session must succeed';
+    ASSERT public.register_admin_session(v_hash_two, NOW() + INTERVAL '8 hours', 'supabase'),
+        'registration of a valid Supabase session must succeed';
+
+    SELECT COUNT(*) INTO v_count
+    FROM public.admin_sessions
+    WHERE token_hash = v_hash_one
+      AND token_hash <> v_raw_one
+      AND auth_mode = 'pin'
+      AND revoked_at IS NULL;
+    ASSERT v_count = 1, 'only the token hash must be stored for the PIN session';
+
+    SELECT COUNT(*) INTO v_count
+    FROM public.admin_sessions
+    WHERE token_hash = v_hash_two
+      AND auth_mode = 'supabase'
+      AND revoked_at IS NULL;
+    ASSERT v_count = 1, 'Supabase session metadata must be preserved';
+
+    ASSERT public.revoke_admin_session(v_hash_one, NOW() + INTERVAL '8 hours'),
+        'revocation RPC must acknowledge a valid hash';
+
+    SELECT COUNT(*) INTO v_count
+    FROM public.admin_sessions
+    WHERE token_hash = v_hash_one AND revoked_at IS NOT NULL;
+    ASSERT v_count = 1, 'the targeted session must be revoked';
+
+    SELECT COUNT(*) INTO v_count
+    FROM public.admin_sessions
+    WHERE token_hash = v_hash_two AND revoked_at IS NULL;
+    ASSERT v_count = 1, 'revoking one session must not affect another session';
+
+    INSERT INTO public.admin_sessions (token_hash, auth_mode, expires_at)
+    VALUES
+        (v_old_hash, 'pin', NOW() - INTERVAL '2 days'),
+        (v_recent_hash, 'pin', NOW() - INTERVAL '1 hour'),
+        (v_live_hash, 'pin', NOW() + INTERVAL '1 hour');
+
+    v_deleted := public.cleanup_expired_admin_sessions(500);
+    ASSERT v_deleted = 1, 'cleanup must delete only the session expired for more than one day';
+
+    SELECT COUNT(*) INTO v_count FROM public.admin_sessions WHERE token_hash = v_old_hash;
+    ASSERT v_count = 0, 'old expired session must be removed';
+
+    SELECT COUNT(*) INTO v_count FROM public.admin_sessions WHERE token_hash = v_recent_hash;
+    ASSERT v_count = 1, 'recently expired session must be retained by the one-day grace period';
+
+    SELECT COUNT(*) INTO v_count FROM public.admin_sessions WHERE token_hash = v_live_hash;
+    ASSERT v_count = 1, 'active session must not be removed';
+
+    -- Distributed rate limit enforcement & reset cycle
+    v_rl_res := public.check_rate_limit('sql-test-rate-limit-key-03', 2, 60000);
+    ASSERT (v_rl_res ->> 'allowed')::BOOLEAN IS TRUE AND (v_rl_res ->> 'remaining')::INTEGER = 1,
+        'Rate limit 1st attempt must be allowed with remaining=1';
+
+    v_rl_res := public.check_rate_limit('sql-test-rate-limit-key-03', 2, 60000);
+    ASSERT (v_rl_res ->> 'allowed')::BOOLEAN IS TRUE AND (v_rl_res ->> 'remaining')::INTEGER = 0,
+        'Rate limit 2nd attempt must be allowed with remaining=0';
+
+    v_rl_res := public.check_rate_limit('sql-test-rate-limit-key-03', 2, 60000);
+    ASSERT (v_rl_res ->> 'allowed')::BOOLEAN IS FALSE AND (v_rl_res ->> 'retry_after_sec')::INTEGER >= 1,
+        'Rate limit 3rd attempt must block and report cooldown';
+
+    ASSERT public.reset_rate_limit('sql-test-rate-limit-key-03'),
+        'reset_rate_limit must clear targeted rate bucket';
+
+    EXECUTE 'RESET ROLE';
 END $$;
 
 ROLLBACK;

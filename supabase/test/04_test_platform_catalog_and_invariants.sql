@@ -1,6 +1,9 @@
 -- ============================================================================
--- Karya SQL Test Suite: 05_test_platform_invariants_and_rpcs.sql
--- Platform Invariants, Car Deposit Policy, Catalog Source Enforcement & RPCs
+-- Karya SQL Test Suite: 04_test_platform_catalog_and_invariants.sql
+-- Consolidated Suite:
+--   Platform Invariants, Car Deposit Policy, Unlimited Catalog,
+--   Catalog Source Enforcement & Server-Routed RPC Privileges
+-- (Squashed from 05_test_platform_invariants_and_rpcs.sql)
 -- ============================================================================
 BEGIN;
 
@@ -218,7 +221,7 @@ END $$;
 -- Test 5: Verify public, customer, and hardened agency/admin RPC execution privileges
 DO $$
 BEGIN
-    -- Public discovery & booking RPCs granted to anon, authenticated, and service_role
+    -- Public discovery RPCs granted to anon, authenticated, and service_role
     ASSERT has_function_privilege('anon', 'public.get_platform_settings()', 'execute'),
         'Test 5.1 Failed: get_platform_settings must be executable by anon';
 
@@ -234,7 +237,7 @@ BEGIN
     ASSERT has_function_privilege('service_role', 'public.submit_payment_receipt_atomic(uuid,text,text,uuid,text,text,text,text,text,text)', 'execute'),
         'Test 5.4.d Failed: atomic receipt RPC must be executable by service_role';
 
-    -- Customer booking/lookup/review/complaint RPCs are server-routed (service_role only after 0026)
+    -- Customer booking/lookup/review/complaint RPCs are server-routed (service_role only)
     ASSERT NOT has_function_privilege('anon', 'public.create_booking(uuid,text,text,text,integer,timestamptz,uuid,text,text,text,date,text,text)', 'execute'),
         'Test 5.3 Failed: create_booking must NOT be executable directly by anon';
     ASSERT has_function_privilege('service_role', 'public.create_booking(uuid,text,text,text,integer,timestamptz,uuid,text,text,text,date,text,text)', 'execute'),
@@ -277,7 +280,7 @@ BEGIN
         'Test 5.12 Failed: agency_add_catalog_car must be executable by service_role';
 END $$;
 
--- Test 6: Catalog Source Enforcement & agency_add_catalog_car RPC Security Rules (Batch 01)
+-- Test 6: Catalog Source Enforcement & agency_add_catalog_car RPC Security Rules
 DO $$
 DECLARE
     v_agency_id UUID;
@@ -499,6 +502,7 @@ BEGIN
 
     v_deleted := public.admin_delete_catalog_car(v_unused_catalog_id, NULL);
     ASSERT v_deleted, 'Test 6.10.3 Failed: admin_delete_catalog_car should allow deleting unreferenced catalog entry';
+    PERFORM set_config('karya.server_admin_verified', 'off', true);
 END $$;
 
 ROLLBACK;
