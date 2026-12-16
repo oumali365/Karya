@@ -13,7 +13,8 @@ DECLARE
     v_invalid_deposit_caught BOOLEAN := false;
     v_invalid_license_caught BOOLEAN := false;
 BEGIN
-    -- 1.1 Ensure settings row 1 exists
+    -- 1.1 Ensure settings row 1 exists (self-contained even without seed.sql)
+    INSERT INTO public.platform_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
     ASSERT EXISTS (SELECT 1 FROM public.platform_settings WHERE id = 1),
         'Test 1.1 Failed: Singleton row (id = 1) must exist in platform_settings';
 

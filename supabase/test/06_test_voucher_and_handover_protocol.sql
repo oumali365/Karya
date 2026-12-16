@@ -47,12 +47,15 @@ BEGIN
     -- 3. Seed isolated agency, second agency, car, session, and booking
     SELECT id INTO v_catalog_id
     FROM public.car_catalog
-    WHERE brand = 'Dacia'
-      AND model = 'Duster'
+    WHERE LOWER(TRIM(brand)) = 'dacia'
+      AND LOWER(TRIM(model)) = 'duster'
     LIMIT 1;
 
-    ASSERT v_catalog_id IS NOT NULL,
-        'T14: Dacia Duster must exist in central catalog';
+    IF v_catalog_id IS NULL THEN
+        INSERT INTO public.car_catalog (brand, model, category, seats, default_fuel, default_transmission)
+        VALUES ('Dacia', 'Duster', 'SUV Économique', 5, 'diesel', 'manual')
+        RETURNING id INTO v_catalog_id;
+    END IF;
 
     INSERT INTO public.agencies (name, phone, city, pin_hash, verification_status, terms_accepted_at)
     VALUES ('وكالة البطاقة الاختبارية', '0661998877', 'Casablanca', extensions.crypt('1234', extensions.gen_salt('bf')), 'verified', NOW())

@@ -101,7 +101,7 @@ flowchart TB
 ### مثبت في المستودع وCI
 
 - **سجل CI تاريخي (Run #123 — `CI TESTED` لنسخة أقدم):** على commit `8b47cb41b91eacced13f83347cdedd408e5422e2` ([GitHub Actions — Run 123](https://github.com/oumali365/KARYA.V3/actions/runs/48378328827))، نجحت فحوص TypeScript/Lint والبناء، و198 اختبار Vitest عبر 20 ملفاً، واختبارات PostgreSQL `01–11`. وتلا ذلك تشغيل **Run #155** الموثق في [08](./08_BUILD_PHASES_AND_READINESS.md) و[15](./15_DEVOPS_AND_INCIDENT_RESPONSE.md) على `0001–0019` مع 12 ملف PostgreSQL.
-- **حالة المصدر والفحص المحلي بتاريخ `2026-12-15` (`SOURCE VERIFIED` / `TEST REPORTED`):** تتوفر سلسلة الترحيلات وملفات الاختبارات المحدّثة في المستودع (`0001–0026` مع فحوص TypeScript والبناء وVitest الكاملة)؛ تفاصيل الجرد العددي الدقيق ولقطات الاختبارات ونتائجها محالة إلى المراجع المالكة [03](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) و[05](./05_DATABASE_AND_MIGRATIONS.md) و[20](./20_ENGINEERING_EVIDENCE_COLLECTION.md) التزاماً بقاعدة عدم تكرار الأرقام المتغيرة.
+- **حالة المصدر والفحص المحلي (`SOURCE VERIFIED` / `TEST REPORTED`):** تتوفر سلسلة الترحيلات الأساسية المُجمَّعة وملفات الاختبارات المحدّثة في المستودع (`0001–0008` المُجمَّعة من `0001–0026` وحزم `01–06` مع فحوص TypeScript والبناء وVitest الكاملة)؛ تفاصيل الجرد العددي الدقيق ولقطات الاختبارات ونتائجها محالة إلى المراجع المالكة [03](./03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md) و[05](./05_DATABASE_AND_MIGRATIONS.md) و[20](./20_ENGINEERING_EVIDENCE_COLLECTION.md) التزاماً بقاعدة عدم تكرار الأرقام المتغيرة.
 
 ### ما لا يثبته CI
 
