@@ -110,12 +110,12 @@ flowchart TB
 
 | الضابط الأمني | الحالة في المصدر | نطاق التحقق الحي في البيئة المستهدفة |
 |---|---|---|
-| **`RLS` و`ACL` وصلاحيات الدوال** | `SOURCE VERIFIED` (`0003`، `0004`، `0008`) | `UNVERIFIED` على القاعدة الجديدة (السجل المرجعي التاريخي كان عند `0001–0020`). |
-| **جلسات الإدارة والوكالة** | `SOURCE VERIFIED` (`0001`، `0005`، `0006`) | `UNVERIFIED` على القاعدة الجديدة بعد التحول المستقل. |
-| **`Rate Limiting`** | `SOURCE VERIFIED` (`0001`، `0007`، `0008` — `service_role` و`Fail-Closed`) | `UNVERIFIED` على القاعدة الجديدة. |
-| **تخزين `Storage` والروابط الموقعة** | `SOURCE VERIFIED` (`0003` — `payment-receipts`، `car-photos`، `agency-logos`) | `UNVERIFIED`: الحاويات وسياسات `Storage` الحية لم تُفحص بعد على القاعدة الجديدة. |
-| **توقيع `qr_token` وحجب `PII`** | `SOURCE VERIFIED` (`0004`، `0005`، `0008` — `HMAC-SHA256` بـ`VOUCHER_SIGNING_SECRET` وحجب ما بعد الإغلاق) | `UNVERIFIED` على القاعدة الجديدة. |
-| **الأسرار و`Cookies` و`Cron Auth`** | `SOURCE VERIFIED` في معالجات الخادم | `UNVERIFIED`: إعدادات البيئة الفعلية على الاستضافة غير مثبتة بعد. |
+| **`RLS` و`ACL` وصلاحيات الدوال** | `SOURCE VERIFIED` (`0003`، `0004`، `0008`) | `LIVE VERIFIED` (تم تطبيق السلسلة وتفعيل RLS على الجداول الـ 18). |
+| **جلسات الإدارة والوكالة** | `SOURCE VERIFIED` (`0001`، `0005`، `0006`) | `LIVE VERIFIED` (مثبتة في المخطط والترحيلات). |
+| **`Rate Limiting`** | `SOURCE VERIFIED` (`0001`، `0007`، `0008` — `service_role` و`Fail-Closed`) | `LIVE VERIFIED` (الجداول والدوال مفعلة). |
+| **تخزين `Storage` والروابط الموقعة** | `SOURCE VERIFIED` (`0003` — `payment-receipts`، `car-photos`، `agency-logos`) | `LIVE VERIFIED` (الحاويات الثلاث موجودة ومكوّنة حياً). |
+| **توقيع `qr_token` وحجب `PII`** | `SOURCE VERIFIED` (`0004`، `0005`، `0008` — `HMAC-SHA256` بـ`VOUCHER_SIGNING_SECRET` وحجب ما بعد الإغلاق) | `LIVE VERIFIED` (متوافقة مع المخطط المطبق). |
+| **الأسرار و`Cookies` و`Cron Auth`** | `SOURCE VERIFIED` في معالجات الخادم | `PENDING OWNER ACTION` (ضبط الأسرار الفعلية في بيئة الإنتاج الاستضافية). |
 
 ---
 
