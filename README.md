@@ -50,7 +50,7 @@ npm run preview   # معاينة بناء Vite محلياً
 - **متطلبات أساسية:** تتطلب أسرار الخادم (`ADMIN_SESSION_SECRET` و`RATE_LIMIT_SECRET` و`VOUCHER_SIGNING_SECRET`) قيماً قوية ومستقلة بطول لا يقل عن 32 محرفاً في الإنتاج، بالإضافة إلى `CRON_SECRET`.
 - **ضابط الأسرار:** لا توضع مفاتيح الخدمة أو أسرار الخادم في متغيرات تبدأ بـ `VITE_*` أو في المستودع أو المحادثات.
 
-راجع المرجع التقني ([03](./docs/karya-technical-references/03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md)) لجرد المتغيرات الكامل، والمرجع الأمني ([06](./docs/karya-technical-references/06_SECURITY_AND_INVARIANTS.md)) لضوابط الجلسات والأسرار.
+راجع المرجع التقني ([02](./docs/karya-technical-references/02_SYSTEM_ARCHITECTURE.md)) لجرد المتغيرات الكامل، والمرجع الأمني ([05](./docs/karya-technical-references/05_SECURITY_AND_INVARIANTS.md)) لضوابط الجلسات والأسرار.
 
 ## المراجع الهندسية وأدلة التشغيل
 
@@ -58,13 +58,19 @@ npm run preview   # معاينة بناء Vite محلياً
 
 - **[الفهرس المركزي ومصادر الحقيقة](./docs/karya-technical-references/00_INDEX.md)**
 - **[القواعد الهندسية الأساسية (SSOT)](./docs/karya-technical-references/01_ENGINEERING_GOLDEN_RULES.md)**
-- **[معمارية النظام وخارطة الطريق](./docs/karya-technical-references/03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md)**
-- **[قاعدة البيانات والترحيلات](./docs/karya-technical-references/05_DATABASE_AND_MIGRATIONS.md)**
-- **[الأمن وثوابت النظام](./docs/karya-technical-references/06_SECURITY_AND_INVARIANTS.md)**
-- **[السياسة المالية والمحاسبية](./docs/karya-technical-references/07_FINANCIAL_POLICY.md)**
-- **[مراحل البناء والجاهزية وبوابات الإطلاق](./docs/karya-technical-references/08_BUILD_PHASES_AND_READINESS.md)**
-- **[التكاملات الخارجية](./docs/karya-technical-references/14_THIRD_PARTY_INTEGRATIONS.md)**
-- **[DevOps والاستجابة للحوادث](./docs/karya-technical-references/15_DEVOPS_AND_INCIDENT_RESPONSE.md)**
-- **[منهجية الإثبات وسجل التحقق الهندسي](./docs/karya-technical-references/20_ENGINEERING_EVIDENCE_COLLECTION.md)**
+- **[معمارية النظام وبنية المستودع وخارطة الطريق](./docs/karya-technical-references/02_SYSTEM_ARCHITECTURE.md)**
+- **[مرجع واجهات API](./docs/karya-technical-references/03_API_REFERENCE.md)**
+- **[قاعدة البيانات والترحيلات](./docs/karya-technical-references/04_DATABASE_AND_MIGRATIONS.md)**
+- **[الأمن وثوابت النظام](./docs/karya-technical-references/05_SECURITY_AND_INVARIANTS.md)**
+- **[السياسة المالية والمحاسبية](./docs/karya-technical-references/06_FINANCIAL_POLICY.md)**
+- **[مراحل البناء والجاهزية وبوابات الإطلاق](./docs/karya-technical-references/07_BUILD_PHASES_AND_READINESS.md)**
+- **[الواجهة ونظام التصميم وتجربة المستخدم](./docs/karya-technical-references/08_FRONTEND_ARCHITECTURE.md)**
+- **[SEO وربط النطاق وإغلاق المرحلة](./docs/karya-technical-references/09_SEO_AND_LAUNCH.md)**
+- **[دليل تشغيل الإدارة والوكالات](./docs/karya-technical-references/10_ADMIN_AND_AGENCY_PLAYBOOK.md)**
+- **[التكاملات الخارجية](./docs/karya-technical-references/11_THIRD_PARTY_INTEGRATIONS.md)**
+- **[DevOps والاستجابة للحوادث](./docs/karya-technical-references/12_DEVOPS_AND_INCIDENT_RESPONSE.md)**
+- **[الدليل التنفيذي للمشغل ومؤشرات الأداء](./docs/karya-technical-references/13_OPERATOR_PLAYBOOK.md)**
+- **[منهجية الإثبات وسجل التحقق الهندسي](./docs/karya-technical-references/14_ENGINEERING_EVIDENCE_COLLECTION.md)**
 - **[دليل تشغيل Supabase وربطه مع Vercel](./supabase/README.md)**
 - **[دليل تهيئة أول مسؤول منصة](./docs/ADMIN_BOOTSTRAP_RUNBOOK.md)**
+- **[دليل الشريك والتشغيل للوكالات](./docs/AGENCY_PARTNER_GUIDE.md)**

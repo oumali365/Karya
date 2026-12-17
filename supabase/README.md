@@ -6,14 +6,14 @@
 
 ## 1. المراجع الأساسية المرتبطة
 
-- [معمارية النظام والبيئة](../docs/karya-technical-references/03_SYSTEM_ARCHITECTURE_AND_ROADMAP.md)
-- [قاعدة البيانات والترحيلات](../docs/karya-technical-references/05_DATABASE_AND_MIGRATIONS.md)
-- [الأمن وثوابت النظام](../docs/karya-technical-references/06_SECURITY_AND_INVARIANTS.md)
-- [مراحل البناء والجاهزية](../docs/karya-technical-references/08_BUILD_PHASES_AND_READINESS.md)
-- [SEO وCanonical](../docs/karya-technical-references/10_PHASE2_SEO_OPERATIONS_AND_CLOSURE.md)
-- [التكاملات الخارجية](../docs/karya-technical-references/14_THIRD_PARTY_INTEGRATIONS.md)
-- [DevOps والاستجابة للحوادث](../docs/karya-technical-references/15_DEVOPS_AND_INCIDENT_RESPONSE.md)
-- [منهجية الإثبات وسجل التحقق الهندسي](../docs/karya-technical-references/20_ENGINEERING_EVIDENCE_COLLECTION.md)
+- [معمارية النظام وبنية المستودع](../docs/karya-technical-references/02_SYSTEM_ARCHITECTURE.md)
+- [قاعدة البيانات والترحيلات](../docs/karya-technical-references/04_DATABASE_AND_MIGRATIONS.md)
+- [الأمن وثوابت النظام](../docs/karya-technical-references/05_SECURITY_AND_INVARIANTS.md)
+- [مراحل البناء والجاهزية](../docs/karya-technical-references/07_BUILD_PHASES_AND_READINESS.md)
+- [SEO وCanonical وإغلاق المرحلة](../docs/karya-technical-references/09_SEO_AND_LAUNCH.md)
+- [التكاملات الخارجية](../docs/karya-technical-references/11_THIRD_PARTY_INTEGRATIONS.md)
+- [DevOps والاستجابة للحوادث](../docs/karya-technical-references/12_DEVOPS_AND_INCIDENT_RESPONSE.md)
+- [منهجية الإثبات وسجل التحقق الهندسي](../docs/karya-technical-references/14_ENGINEERING_EVIDENCE_COLLECTION.md)
 - [دليل تهيئة أول مسؤول منصة](../docs/ADMIN_BOOTSTRAP_RUNBOOK.md)
 
 ---

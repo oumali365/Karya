@@ -298,7 +298,7 @@ describe('Phase 3 — New Supabase Readiness, Clean Seed, Internal Cron & Realti
 
   it('6. Locks Phase 4 migration remediation contracts in docs and supabase/README.md', () => {
     const migrationDoc = fs.readFileSync(
-      path.join(ROOT_DIR, 'docs/karya-technical-references/05_DATABASE_AND_MIGRATIONS.md'),
+      path.join(ROOT_DIR, 'docs/karya-technical-references/04_DATABASE_AND_MIGRATIONS.md'),
       'utf8',
     );
     const supabaseReadme = fs.readFileSync(path.join(ROOT_DIR, 'supabase/README.md'), 'utf8');
