@@ -1,10 +1,9 @@
 ---
 project: Karya
 reference_id: "09"
-document_status: approved_operational_runbook
-phase: Phase 2 — SEO Technical Foundation & Canonical Production Safety
-version: 2.1
-last_verified: 2026-12-16
+document_status: approved_with_reconciliation_notes
+version: 2.2
+last_verified: 2026-12-17
 source_of_truth: actual_code_and_verified_runtime_evidence
 runtime_status: UNVERIFIED
 ---
@@ -60,10 +59,13 @@ runtime_status: UNVERIFIED
 ## 4. ربط وتفعيل Google Search Console
 
 خطوات التفعيل الرسمية بعد ربط النطاق وتجهيز شهادة SSL:
-1. إضافة النطاق في لوحة **Google Search Console** بصيغة `Domain Property`.
-2. إثبات الملكية عبر سجل **DNS TXT** لدى مزود النطاق حصراً (يُمنع رفع ملفات HTML أو وسوم في الكود).
-3. عدم إرسال خريطة الموقع `/sitemap.xml` إلى حين اكتمال وتفعيل مولد الخرائط البرمجي واختباره.
-4. عدم إعلان اكتمال الفهرسة قبل ظهور تقارير الأداء الفعلية في Search Console.
+
+| الخطوة | الإجراء المطلوب | الضابط المانع |
+|:-:|:---|---|
+| **1** | إضافة النطاق في Google Search Console بصيغة `Domain Property`. | عدم الاعتماد على نطاقات المعاينة (`Preview`). |
+| **2** | إثبات الملكية عبر سجل **DNS TXT** لدى مزود النطاق حصراً. | يُمنع رفع ملفات HTML أو إدراج وسوم تحقق داخل الكود. |
+| **3** | إرجاء إرسال `/sitemap.xml` لحين بناء مولد الخرائط واختباره. | يعيد `/sitemap.xml` حالياً `404` مع `noindex`. |
+| **4** | التحقق من تقارير الفهرسة والأداء الفعلية في اللوحة. | لا يُعلن اكتمال الفهرسة قبل ظهور بيانات الأداء الحية. |
 
 ---
 
@@ -95,5 +97,6 @@ runtime_status: UNVERIFIED
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| `2.2` | `2026-12-17` | توحيد حقول `frontmatter` وتحويل خطوات `Google Search Console` إلى جدول مختصر. |
 | `2.1` | `2026-12-16` | جدولة ضوابط Canonical، تنظيم إعدادات استضافة Vercel في جدول تفصيلي، وتفكيك فقرات النطاق. |
 | `2.0` | `2026-12-16` | إعادة ترقيم المرجع ومواءمة الروابط المرجعية. |

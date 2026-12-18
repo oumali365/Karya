@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "05"
 document_status: approved_with_reconciliation_notes
-version: 3.0
-last_verified: 2026-12-16
+version: 3.1
+last_verified: 2026-12-17
 source_of_truth: actual_code_and_verified_runtime_evidence
 runtime_status: PARTIAL
 ---
@@ -46,29 +46,27 @@ flowchart TB
 
 ---
 
-## 2. الجلسات والأسرار وحماية الطلب
+## 2. ضوابط الجلسات والأسرار وحماية الطلب (`Fail-Closed`)
 
-- **جلسات الإدارة والوكالة:** تُسجّل باستخدام `token_hash` وتُحمى عبر Cookies موقعة وآمنة مع إبطال الجلسات الملغاة.
-- **الأسرار:** يتطلب الإنتاج `ADMIN_SESSION_SECRET` و`RATE_LIMIT_SECRET` و`VOUCHER_SIGNING_SECRET` و`CRON_SECRET` مستقلة وبطول >= 32 محرفاً.
-- **حماية `CSRF` و`Origin`:** تُحمى طلبات التعديل المعتمدة على Cookie بفحص `CSRF` ومصدر الطلب والمضيف.
-- **توقيع بطاقة الحجز (`qr_token`):** توقّع رموز التحقق خادمياً عبر `HMAC-SHA256` بالمفتاح `VOUCHER_SIGNING_SECRET`.
-- **حصر دوال العملاء في الخادم (`0026`):** تُنفَّذ العمليات الحساسة للعملاء عبر `/api/bookings/*` و`service_role` فقط.
-
----
-
-## 3. Rate Limiting وعنوان العميل
-- يعتمد الإنتاج على RPC `check_rate_limit` ومخزن PostgreSQL مركزي (`rate_limit_buckets`).
-- يلتزم الخادم بمبدأ `Fail-Closed` ويرفض الطلب (`503`) عند تعذر خدمة الحد في الإنتاج.
+| الضابط الأمني | التنفيذ الفعلي والآلية المعتمدة | النطاق / المتغير الحاكم |
+|---|---|---|
+| **جلسات الإدارة والوكالة** | تسجيل عبر `token_hash` وحماية بـ Cookies موقعة (`HttpOnly`) قابلة للإبطال. | جدول `admin_sessions` و`agency_sessions`. |
+| **عزل الأسرار الإنتاجية** | أسرار مستقلة بطول `>= 32` محرفاً محصورة خادمياً وممنوعة من `VITE_*`. | `ADMIN_SESSION_SECRET`, `RATE_LIMIT_SECRET`, `VOUCHER_SIGNING_SECRET`, `CRON_SECRET`. |
+| **حماية `CSRF` و`Origin`** | فحص ترويسات `Origin` و`Host` الموثوقة قبل أي تعديل معتمد على Cookie. | طلبات التعديل `POST` في الواجهات المحمية. |
+| **توقيع بطاقة الحجز** | توقيع رموز `qr_token` خادمياً بخوارزمية `HMAC-SHA256`. | المفتاح `VOUCHER_SIGNING_SECRET`. |
+| **الحد من الطلبات (`Rate Limit`)** | عداد مركزي عبر `check_rate_limit` يرفض الطلب (`503`) عند تعذر الخدمة (`Fail-Closed`). | جدول `rate_limit_buckets` في الإنتاج. |
+| **عزل دوال العملاء** | قصر تنفيذ عمليات العملاء الحساسة على الخادم و`service_role` فقط (`0008`). | مسارات `/api/bookings/*`. |
 
 ---
 
-## 4. RLS وامتيازات SQL وStorage
-- **`RLS` وامتيازات الدوال** مفعّلة بالكامل على الجداول الـ 18 وفق الترحيلات المُجمَّعة `0001–0008`.
-- **حاويات `Storage`:** `payment-receipts` (خاصة بروابط موقّعة)، `car-photos` (عامة)، و`agency-logos` (عامة بحد 2MB وصيغ آمنة مع حصر الرفع على `service_role`).
+## 3. سياسات `RLS` وأمن التخزين (`Storage`)
+
+- **`RLS` وامتيازات SQL:** مفعّلة بالكامل على الجداول الـ 18 مع حظر وصول `anon` و`authenticated` للدوال الحساسة ([04](./04_DATABASE_AND_MIGRATIONS.md)).
+- **الضوابط الأمنية للتخزين:** عزل الوصولات الخاصة (`payment-receipts`) بروابط موقعة مؤقتة، وحظر ملفات `SVG` منعاً لهجمات `XSS` عند رفع الشعارات، مع التحقق الخادمي من الصيغة والحجم والمسار.
 
 ---
 
-## 5. حالة التحقق الأمني
+## 4. حالة التحقق الأمني
 
 | الضابط الأمني | الحالة في المصدر | نطاق التحقق الحي في البيئة المستهدفة |
 |---|---|---|
@@ -79,7 +77,23 @@ flowchart TB
 | **توقيع `qr_token` وحجب `PII`** | `SOURCE VERIFIED` | `LIVE VERIFIED`. |
 | **الأسرار و`Cookies` و`Cron Auth`** | `SOURCE VERIFIED` | `PENDING OWNER ACTION` (ضبط الأسرار الفعلية في الاستضافة). |
 
-## المراجع المرتبطة
-- [01 — القواعد الهندسية](./01_ENGINEERING_GOLDEN_RULES.md) · [02 — المعمارية وبنية النظام](./02_SYSTEM_ARCHITECTURE.md) · [03 — واجهات API](./03_API_REFERENCE.md) · [04 — قاعدة البيانات](./04_DATABASE_AND_MIGRATIONS.md) · [06 — السياسة المالية](./06_FINANCIAL_POLICY.md) · [07 — الجاهزية](./07_BUILD_PHASES_AND_READINESS.md) · [14 — الأدلة والتحقق](./14_ENGINEERING_EVIDENCE_COLLECTION.md).
+---
 
-**حالة المرجع:** `approved_with_reconciliation_notes` — `v3.0`.
+## المراجع المرتبطة
+
+- [01 — القواعد الهندسية الأساسية](./01_ENGINEERING_GOLDEN_RULES.md)
+- [02 — المعمارية وبنية النظام](./02_SYSTEM_ARCHITECTURE.md)
+- [03 — مرجع واجهات API](./03_API_REFERENCE.md)
+- [04 — قاعدة البيانات والترحيلات](./04_DATABASE_AND_MIGRATIONS.md)
+- [06 — السياسة المالية والمحاسبية](./06_FINANCIAL_POLICY.md)
+- [07 — مراحل البناء والجاهزية](./07_BUILD_PHASES_AND_READINESS.md)
+- [14 — جمع الأدلة والتحقق الهندسي](./14_ENGINEERING_EVIDENCE_COLLECTION.md)
+
+---
+
+## سجل التغييرات
+
+| الإصدار | التاريخ | التغيير |
+|---|---|---|
+| `3.1` | `2026-12-17` | جدولة ضوابط الجلسات والأسرار و`Rate Limiting`، استبدال رقم الترحيل القديم `0026` بـ `0008`، إزالة تكرار حاويات `Storage` المملوكة للمرجع `04`، وإضافة سجل التغييرات. |
+| `3.0` | `2026-12-16` | مواءمة الحالة مع السلسلة المُجمَّعة وفحوص `Supabase` الحية. |

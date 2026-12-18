@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "06"
 document_status: approved_with_reconciliation_notes
-version: 3.0
-last_verified: 2026-12-16
+version: 3.1
+last_verified: 2026-12-17
 source_of_truth: financial_policy_and_server_contract
 runtime_status: PARTIAL
 ---
@@ -37,39 +37,52 @@ runtime_status: PARTIAL
 
 ---
 
-## 3. العمولة ومستحقات الوكالة
-
-- **النسبة الافتراضية:** `platform_settings.default_commission_rate = 10%`.
-- **التخصيص لكل شريك:** عبر `agencies.commission_override`.
-- **الاحتساب الخادمي والتثبيت (`Snapshot`):** تحسب الدوال الخادمية في قاعدة البيانات قيمة الكراء والعمولة والمستحق وقت إنشاء الحجز وتثبتها.
+## 3. المعادلات وضوابط التنفيذ المحاسبي
 
 ```text
 commission    = rental_amount × commission_rate
 agency_payout = rental_amount − commission
 ```
 
----
-
-## 4. ضمانة السيارة
-- **النطاق المالي المرن:** يحدد الشريك ضمانة كل سيارة من `0` إلى سقف المنصة الأعلى (`platform_settings.max_deposit_amount` بحد أقصى `3000` درهم).
-- **السماح بالقيم الوسطية والعشرية والصفرية:** يتيح خيار `allow_zero_deposit` الضمانة الصفرية، كما تُقبل القيم الوسطية والعشرية.
-- **الإلزام والتثبيت:** إلزامي عند إضافة السيارة ويُثبّت في `Snapshot` الحجز لحماية العميل.
-
----
-
-## 5. الثوابت والمطابقة اليدوية
-- **فصل الإرسال عن الاعتماد:** رفع الوصل لا يثبت وصول المال ولا يعتمد الدفع؛ الاعتماد حصري لمراجعة الإدارة (`verify_payment` أو `reject_payment`).
-- **إلزامية البيانات ومنع التكرار:** يُشترط خادمياً مرجع التحويل واسم المرسل ونوع القناة، ويُمنع تكرار مرجع التحويل لنفس الحساب البنكي.
+| المحور المالي | المصدر البرمجي (`PostgreSQL`) | الضابط الإلزامي |
+|---|---|---|
+| **العمولة الافتراضية والمخصصة** | `platform_settings.default_commission_rate` / `agencies.commission_override` | القيمة الافتراضية `10%`، والنسبة المخصصة ضمن `[0.01, 0.50]` وتُثبت في `Snapshot`. |
+| **الضمانة وسقفها** | `platform_settings.max_deposit_amount` / `allow_zero_deposit` | إلزامية عند إضافة السيارة من `0` إلى `3000` درهم كحد أقصى؛ وتستثنى من وعاء العمولة. |
+| **المطابقة ومنع التكرار** | `uniq_booking_bank_transfer_ref` / `submit_payment_receipt_atomic` | إلزامية مرجع التحويل واسم المودع والقناة، ومنع تكرار المرجع، واشتراط المراجعة اليدوية (`verify_payment` / `reject_payment`). |
 
 ---
 
-## 6. معادلة حفظ العمولة عند التسوية
-تلتزم دالة التسوية وقيد القاعدة بحفظ مجموع العمولة عند فض النزاعات دون مبالغ سالبة:
+## 4. معادلة حفظ العمولة وحالات التسوية (`admin_resolve_dispute`)
+
+تلتزم دالة التسوية وقيد الجدول بحفظ مجموع العمولة عند فض النزاعات دون قيم سالبة:
+
 ```text
 retained_commission + refunded_amount = commission_amount
 ```
 
-## المراجع المرتبطة
-- [01 — القواعد الهندسية](./01_ENGINEERING_GOLDEN_RULES.md) · [02 — المعمارية وبنية النظام](./02_SYSTEM_ARCHITECTURE.md) · [03 — واجهات API](./03_API_REFERENCE.md) · [04 — قاعدة البيانات](./04_DATABASE_AND_MIGRATIONS.md) · [05 — الأمن](./05_SECURITY_AND_INVARIANTS.md) · [07 — الجاهزية](./07_BUILD_PHASES_AND_READINESS.md) · [14 — الأدلة والتحقق](./14_ENGINEERING_EVIDENCE_COLLECTION.md).
+| قرار التسوية (`resolution`) | العمولة المحتجزة (`retained_commission`) | المبلغ المسترد (`refunded_amount`) | الأثر التشغيلي والمحاسبي |
+|---|---|---|---|
+| `resolved_agency` | `commission_amount` (كاملة) | `0` | إقفال الحجز بحالة `completed` وتحديث رصيد الوكالة المكتمل. |
+| `resolved_customer` | `0` | `commission_amount` (كاملة) | فتح استحقاق استرداد (`customer_refund`) في `payouts` وتفعيل أهلية الاسترداد. |
+| `resolved_split` | `commission_amount − refunded_amount` | المبلغ المعتمد (`> 0`) | تقسيم العربون ضمن سقف `commission_amount` مع إنشاء سجل استرداد للفرق. |
 
-**حالة المرجع:** `approved_with_reconciliation_notes` — `v3.0`.
+---
+
+## المراجع المرتبطة
+
+- [01 — القواعد الهندسية الأساسية](./01_ENGINEERING_GOLDEN_RULES.md)
+- [02 — المعمارية وبنية النظام](./02_SYSTEM_ARCHITECTURE.md)
+- [03 — مرجع واجهات API](./03_API_REFERENCE.md)
+- [04 — قاعدة البيانات والترحيلات](./04_DATABASE_AND_MIGRATIONS.md)
+- [05 — الأمن وثوابت النظام](./05_SECURITY_AND_INVARIANTS.md)
+- [07 — مراحل البناء والجاهزية](./07_BUILD_PHASES_AND_READINESS.md)
+- [14 — جمع الأدلة والتحقق الهندسي](./14_ENGINEERING_EVIDENCE_COLLECTION.md)
+
+---
+
+## سجل التغييرات
+
+| الإصدار | التاريخ | التغيير |
+|---|---|---|
+| `3.1` | `2026-12-17` | إزالة التكرار الداخلي في الأقسام `3–5` عبر جدول ضوابط محاسبي موحد، إضافة جدول حالات معادلة التسوية، وتنسيق المراجع وسجل التغييرات. |
+| `3.0` | `2026-12-16` | تثبيت السياسة المالية وفلسفة الشراكة ومعادلة حفظ العمولة. |

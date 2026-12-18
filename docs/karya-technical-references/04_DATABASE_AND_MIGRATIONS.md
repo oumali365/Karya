@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "04"
 document_status: approved_with_reconciliation_notes
-version: 3.1
-last_verified: 2026-12-16
+version: 3.2
+last_verified: 2026-12-17
 source_of_truth: migrations_schema_and_verified_runtime_evidence
 runtime_status: PARTIAL
 ---
@@ -77,25 +77,34 @@ flowchart TB
 
 ## 3. المخطط والعلاقات
 
-### 3.1 الجداول (`18` جدولاً)
-تشمل مرجعية المنصة (`cities`, `platform_admins`, `platform_banks`, `platform_settings`)، الوكالات والأسطول (`agencies`, `agency_sessions`, `car_catalog`, `agency_cars`), الحجوزات والمالية (`bookings`, `booking_status_history`, `idempotency_keys`, `payouts`), والثقة والتدقيق والحماية (`agency_reviews`, `booking_complaints`, `audit_logs`, `rate_limit_buckets`, `admin_sessions`, `booking_receipt_submissions`).
-يقتصر `supabase/seed.sql` على البيانات المرجعية الآمنة، وتُعزل حسابات البنوك التجريبية في `supabase/seed.dev.sql`.
+### 3.1 الجداول المعتمدة (`18` جدولاً في `public`)
+
+| المجال | الجداول | المسؤولية الأساسية |
+|---|---|---|
+| **مرجعية المنصة** | `cities`, `platform_admins`, `platform_banks`, `platform_settings` | المدن المغربية، حسابات المشرفين، البنوك الرسمية، وإعدادات العمولة والضمانة. |
+| **الوكالات والأسطول** | `agencies`, `agency_sessions`, `car_catalog`, `agency_cars` | ملفات الوكالات وجلساتها، الكتالوج المركزي المرجعي، وأسطول السيارات المتاح. |
+| **الحجوزات والمالية** | `bookings`, `booking_status_history`, `idempotency_keys`, `payouts`, `booking_receipt_submissions` | سجل الحجوزات، تاريخ الحالات، مفاتيح عدم التكرار، الصرف والاسترداد، وسجل إرسال الوصولات. |
+| **الثقة والتدقيق والحماية** | `agency_reviews`, `booking_complaints`, `audit_logs`, `rate_limit_buckets`, `admin_sessions` | التقييمات، الشكاوى، سجل التدقيق (`Append-Only`)، حدود الطلبات، وجلسات الإدارة. |
+
+> يقتصر `supabase/seed.sql` على البيانات المرجعية الآمنة، وتُعزل حسابات البنوك التجريبية في `supabase/seed.dev.sql`.
 
 ---
 
 ## 4. ثوابت قاعدة البيانات والقيود المالية
-- يمنع القيد `bookings_no_overlapping_active_dates` تداخل الحجوزات النشطة.
-- تثبت دوال قاعدة البيانات الكراء والعمولة ومستحق الوكالة وقت إنشاء الحجز دون قبول حسابات الواجهة.
-- التفاصيل والسياسات المالية في المرجع [06](./06_FINANCIAL_POLICY.md).
+- يمنع القيد `bookings_no_overlapping_active_dates` تداخل الحجوزات النشطة زمنياً لنفس السيارة.
+- تثبت دوال قاعدة البيانات الكراء والعمولة ومستحق الوكالة في `Snapshot` وقت إنشاء الحجز ([06](./06_FINANCIAL_POLICY.md)).
 
 ---
 
-## 5. RLS والامتيازات وStorage
-- **`RLS` مفعّل** على كافة الجداول الـ 18.
-- **حاويات `Storage`:**
-  - `payment-receipts`: خاصة للوصولات عبر روابط موقّعة.
-  - `car-photos`: عامة القراءة لصور السيارات.
-  - `agency-logos`: عامة القراءة بحد `2 MB` وصيغ مسموحة، مع حصر الرفع على `service_role`.
+## 5. RLS والامتيازات وحاويات التخزين (`Storage`)
+
+- **`RLS` مفعّل بالكامل** على جميع الجداول الـ 18، مع حصر الدوال الحساسة على `service_role` في `0008`.
+
+| الحاوية (`Bucket`) | مستوى النفاذ | الضوابط والقيود (`0003`) |
+|---|---|---|
+| `payment-receipts` | خاصة (`Private`) | الوصول عبر روابط رفع وتنزيل موقّعة مؤقتة فقط. |
+| `agency-logos` | عامة القراءة | بحد أقصى `2 MB` لصيغ الصور المعتمدة مع حظر `SVG` وقصر الرفع على `service_role`. |
+| `car-photos` | عامة القراءة | مخصصة لصور الكتالوج والأسطول المعتمدة عبر الإدارة. |
 
 ---
 
@@ -113,16 +122,35 @@ flowchart TB
 ---
 
 ## 7. عقود مراجعة وتصحيح الترحيلات (Phase 4 Contract Lock)
-تم تثبيت البنود الإلزامية التالية ضمن الترحيلات (`0020`, `0021`, `0024` وما بعدها):
-1. **سلامة المعاملات و`search_path`:** توحيد `SET search_path = pg_catalog, public` في الدوال الحساسة والتغليف بـ `BEGIN;` / `COMMIT;`.
-2. **إصلاح عمود التحقق:** استخدام التعبير `(a.verification_status = 'verified')` بدلاً من `a.is_verified`.
-3. **التحقق المسبق في `get_booking_voucher_for_customer_v1`:** الحارس الصريح `v_clean_hash = '' AND LENGTH(v_clean_phone) < 8`.
-4. **تنظيف `submit_payment_receipt`:** الاعتماد الحصري على `submit_payment_receipt_atomic`.
-5. **حصر دوال العملاء في `service_role`:** مثل `create_booking` و `cancel_pending_booking` و `get_customer_booking_by_phone` وغيرها.
+
+تم تثبيت جميع عقود المراجعة التاريخية (الترحيلات المدمجة `0020`, `0021`, `0024` وما بعدها) داخل السلسلة المجمعة `0001–0008`:
+
+| العقد الإلزامي المثبت | المرجع في السلسلة المجمعة | الضابط التقني المطبق |
+|---|---|---|
+| **سلامة المعاملات و`search_path`** | `0002–0008` (أصل `0020`+) | تغليف الترحيلات بـ `BEGIN;` / `COMMIT;` وتوحيد `SET search_path = pg_catalog, public`. |
+| **إصلاح عمود التوثيق** | `0004`, `0005`, `0006` (أصل `0021`) | اعتماد `(a.verification_status = 'verified')` بدلاً من `a.is_verified`. |
+| **حارس القسيمة المسبق** | `0004` (`get_booking_voucher_for_customer_v1`) | فرض التحقق `v_clean_hash = '' AND LENGTH(v_clean_phone) < 8`. |
+| **الذرية الحصرية للوصولات** | `0004` (أصل `0024`) | الاعتماد الحصري على `submit_payment_receipt_atomic` ومنع المسار غير الذري. |
+| **قصر دوال العملاء على الخادم** | `0008` (تأمين شامل) | حصر `create_booking` و`cancel_pending_booking` و`get_customer_booking_by_phone` في `service_role`. |
 
 ---
 
 ## المراجع المرتبطة
-- [01 — القواعد الهندسية الأساسية](./01_ENGINEERING_GOLDEN_RULES.md) · [02 — المعمارية وبنية النظام](./02_SYSTEM_ARCHITECTURE.md) · [03 — واجهات API](./03_API_REFERENCE.md) · [05 — الأمن](./05_SECURITY_AND_INVARIANTS.md) · [06 — السياسة المالية](./06_FINANCIAL_POLICY.md) · [07 — الجاهزية](./07_BUILD_PHASES_AND_READINESS.md) · [14 — الأدلة والتحقق](./14_ENGINEERING_EVIDENCE_COLLECTION.md).
 
-**حالة المرجع:** `approved_with_reconciliation_notes` — `v3.1`.
+- [01 — القواعد الهندسية الأساسية](./01_ENGINEERING_GOLDEN_RULES.md)
+- [02 — المعمارية وبنية النظام](./02_SYSTEM_ARCHITECTURE.md)
+- [03 — مرجع واجهات API](./03_API_REFERENCE.md)
+- [05 — الأمن وثوابت النظام](./05_SECURITY_AND_INVARIANTS.md)
+- [06 — السياسة المالية والمحاسبية](./06_FINANCIAL_POLICY.md)
+- [07 — مراحل البناء والجاهزية](./07_BUILD_PHASES_AND_READINESS.md)
+- [14 — جمع الأدلة والتحقق الهندسي](./14_ENGINEERING_EVIDENCE_COLLECTION.md)
+
+---
+
+## سجل التغييرات
+
+| الإصدار | التاريخ | التغيير |
+|---|---|---|
+| `3.2` | `2026-12-17` | جدولة الجداول الـ 18 حسب المجال، جدولة حاويات التخزين، ربط عقود Phase 4 بالترحيلات المجمعة `0001–0008`، وتنسيق المراجع وسجل التغييرات. |
+| `3.1` | `2026-12-16` | مواءمة الحالة مع الفحص الحي لقاعدة Supabase المستهدفة (18 جدولاً، RLS، Storage). |
+| `3.0` | `2026-12-16` | تجميع الترحيلات التاريخية في السلسلة المعيارية `0001–0008`. |
