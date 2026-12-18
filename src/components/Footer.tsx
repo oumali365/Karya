@@ -1,5 +1,13 @@
 import React from 'react';
-import { Lock, MessageCircle, ArrowUpLeft } from 'lucide-react';
+import {
+  Lock,
+  MessageCircle,
+  ArrowUpLeft,
+  CheckCircle2,
+  ShieldCheck,
+  ChevronDown,
+  FileText,
+} from 'lucide-react';
 import {
   CONFIGURED_WHATSAPP,
   DEFAULT_SUPPORT_MESSAGE,
@@ -16,14 +24,6 @@ interface FooterProps {
   onCopyrightClick: () => void;
   onOpenAdminEntry: () => void;
 }
-
-const LANDING_SECTION_LINKS = [
-  { id: 'fleet-offers', label: 'عروض السيارات' },
-  { id: 'how-it-works', label: 'كيف تعمل Karya' },
-  { id: 'trust-safety', label: 'الثقة والأمان' },
-  { id: 'partner-agencies', label: 'الوكالات الشريكة' },
-  { id: 'faq', label: 'الأسئلة الشائعة' },
-] as const;
 
 export const Footer: React.FC<FooterProps> = ({
   route,
@@ -43,8 +43,8 @@ export const Footer: React.FC<FooterProps> = ({
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-10">
-          {/* Column 1: About Karya */}
-          <div className="space-y-3.5">
+          {/* Column 1: Brand & Trust Badges */}
+          <div className="space-y-4">
             <a
               href="/"
               onClick={(e) => {
@@ -62,64 +62,75 @@ export const Footer: React.FC<FooterProps> = ({
             </a>
 
             <p className="text-xs sm:text-[13px] text-slate-200/90 leading-relaxed">
-              منصة مغربية تربط المسافرين والزبائن بوكالات كراء السيارات الموثّقة بأسعار شفافة وتأكيد واضح لكل حجز.
+              منصة مغربية تربط المسافرين والزبائن بوكالات كراء السيارات الموثّقة بأسعار شفافة وتأكيد موثوق لكل حجز.
             </p>
 
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300 font-semibold">
-              <span>
-                <span className="font-mono-tabular text-[var(--karya-accent)]">10%</span> (افتراضياً) عربون تأكيد
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                <span className="font-mono-tabular text-[var(--karya-accent)]">90%</span> للوكالة عند الاستلام
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                ضمانة <span className="font-mono-tabular">0–3000</span> درهم
-              </span>
+            {/* 3 Trust Pills: Simplified, direct, transparent */}
+            <div className="space-y-2 pt-1">
+              <div className="flex flex-col gap-1.5 text-xs">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-slate-200 font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[var(--karya-accent)] shrink-0" aria-hidden="true" />
+                  <span>عربون تأكيد <strong className="text-white font-mono-tabular">10%</strong> عبر المنصة</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-slate-200 font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[var(--karya-accent)] shrink-0" aria-hidden="true" />
+                  <span>الباقي <strong className="text-white font-mono-tabular">90%</strong> للوكالة عند الاستلام</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-slate-200 font-semibold">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>ضمانة محددة مسبقاً لكل سيارة (بدون شيك)</span>
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* Column 2: Landing Page Sections */}
-          <nav aria-label="أقسام الصفحة الرئيسية" className="space-y-3">
-            <h2 className="text-sm font-extrabold text-white">أقسام المنصة</h2>
-            <ul className="space-y-2 text-xs sm:text-[13px]">
-              {LANDING_SECTION_LINKS.map((item) => (
-                <li key={item.id}>
-                  <a
-                    href={`/#${item.id}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onNavigateToSection(item.id);
-                    }}
-                    className="inline-flex items-center min-h-[32px] text-slate-200 hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded"
-                  >
-                    {item.label}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </nav>
-
-          {/* Column 3: Actual Platform Routes */}
-          <nav aria-label="بوابات المنصة" className="space-y-3">
-            <h2 className="text-sm font-extrabold text-white">البوابات والمسارات</h2>
+          {/* Column 2: Platform Links */}
+          <nav aria-label="روابط المنصة" className="space-y-3">
+            <h2 className="text-sm font-extrabold text-white">المنصة</h2>
             <ul className="space-y-2 text-xs sm:text-[13px]">
               <li>
                 <a
-                  href="/"
+                  href="/#fleet-offers"
                   onClick={(e) => {
                     e.preventDefault();
-                    onNavigate('discover');
+                    onNavigateToSection('fleet-offers');
                   }}
-                  aria-current={route === 'discover' ? 'page' : undefined}
-                  className={`inline-flex items-center min-h-[32px] hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded ${
-                    route === 'discover' ? 'text-white font-bold' : 'text-slate-200'
-                  }`}
+                  className="inline-flex items-center min-h-[30px] text-slate-300 hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded"
                 >
-                  تصفح السيارات المتاحة
+                  تصفح عروض السيارات
                 </a>
               </li>
+              <li>
+                <a
+                  href="/#how-it-works"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigateToSection('how-it-works');
+                  }}
+                  className="inline-flex items-center min-h-[30px] text-slate-300 hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded"
+                >
+                  كيف تعمل Karya
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/#trust-safety"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigateToSection('trust-safety');
+                  }}
+                  className="inline-flex items-center min-h-[30px] text-slate-300 hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded"
+                >
+                  الثقة والأمان
+                </a>
+              </li>
+            </ul>
+          </nav>
+
+          {/* Column 3: Account & Partners */}
+          <nav aria-label="الحساب والشركاء" className="space-y-3">
+            <h2 className="text-sm font-extrabold text-white">الحساب والشركاء</h2>
+            <ul className="space-y-2 text-xs sm:text-[13px]">
               <li>
                 <a
                   href="/my-bookings"
@@ -128,11 +139,23 @@ export const Footer: React.FC<FooterProps> = ({
                     onNavigate('bookings');
                   }}
                   aria-current={route === 'bookings' ? 'page' : undefined}
-                  className={`inline-flex items-center min-h-[32px] hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded ${
-                    route === 'bookings' ? 'text-white font-bold' : 'text-slate-200'
+                  className={`inline-flex items-center min-h-[30px] hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded ${
+                    route === 'bookings' ? 'text-white font-bold' : 'text-slate-300'
                   }`}
                 >
                   حجوزاتي وتتبع الطلب
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/#partner-agencies"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigateToSection('partner-agencies');
+                  }}
+                  className="inline-flex items-center min-h-[30px] text-slate-300 hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded"
+                >
+                  الوكالات الشريكة
                 </a>
               </li>
               <li>
@@ -143,8 +166,8 @@ export const Footer: React.FC<FooterProps> = ({
                     onNavigate('agency');
                   }}
                   aria-current={route === 'agency' ? 'page' : undefined}
-                  className={`inline-flex items-center min-h-[32px] hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded ${
-                    route === 'agency' ? 'text-white font-bold' : 'text-slate-200'
+                  className={`inline-flex items-center min-h-[30px] hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded ${
+                    route === 'agency' ? 'text-white font-bold' : 'text-slate-300'
                   }`}
                 >
                   للوكالات · انضم كشريك
@@ -159,8 +182,8 @@ export const Footer: React.FC<FooterProps> = ({
                       onNavigate('admin');
                     }}
                     aria-current={route === 'admin' ? 'page' : undefined}
-                    className={`inline-flex items-center min-h-[32px] hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded ${
-                      route === 'admin' ? 'text-white font-bold' : 'text-slate-200'
+                    className={`inline-flex items-center min-h-[30px] hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded ${
+                      route === 'admin' ? 'text-white font-bold' : 'text-slate-300'
                     }`}
                   >
                     لوحة الإدارة
@@ -170,60 +193,107 @@ export const Footer: React.FC<FooterProps> = ({
             </ul>
           </nav>
 
-          {/* Column 4: Official Support & Verified Rules Summary */}
+          {/* Column 4: Help, Rules Summary & WhatsApp Support */}
           <div className="space-y-3.5">
-            <h2 className="text-sm font-extrabold text-white">الدعم وقواعد الحجز</h2>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              رخصة سياقة منذ سنتين على الأقل، مدة كراء من{' '}
-              <span className="font-mono-tabular">3</span> إلى{' '}
-              <span className="font-mono-tabular">90</span> يوماً،{' '}
-              <span className="font-mono-tabular">10%</span> (افتراضياً) عربون تأكيد بالتحويل البنكي عبر المنصة و
-              <span className="font-mono-tabular">90%</span> مباشرة للوكالة عند الاستلام، وضمانة مستقلة من{' '}
-              <span className="font-mono-tabular">0</span> إلى{' '}
-              <span className="font-mono-tabular">3000</span> درهم حسب السيارة والوكالة دون شيك ضمان.
-            </p>
+            <h2 className="text-sm font-extrabold text-white">المساعدة والدعم</h2>
+            <ul className="space-y-2 text-xs sm:text-[13px]">
+              <li>
+                <a
+                  href="/#faq"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigateToSection('faq');
+                  }}
+                  className="inline-flex items-center min-h-[30px] text-slate-300 hover:text-white hover:underline underline-offset-4 decoration-[var(--karya-accent)] karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded"
+                >
+                  الأسئلة الشائعة
+                </a>
+              </li>
+            </ul>
 
+            {/* Accordion: ملخص شروط الحجز والضمان */}
+            <details className="group rounded-xl bg-white/5 border border-white/10 overflow-hidden text-xs text-slate-300">
+              <summary className="flex items-center justify-between p-2.5 cursor-pointer font-semibold text-slate-200 hover:text-white select-none list-none transition-colors">
+                <span className="flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5 text-[var(--karya-accent)] shrink-0" aria-hidden="true" />
+                  ملخص شروط الحجز والضمان
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 transition-transform group-open:rotate-180 text-slate-400" aria-hidden="true" />
+              </summary>
+              <div className="p-3 pt-1 border-t border-white/5 space-y-1.5 text-[11px] leading-relaxed text-slate-300 bg-black/10">
+                <p className="flex items-start gap-1.5">
+                  <span className="text-[var(--karya-accent)] font-bold">·</span>
+                  <span><strong>رخصة سياقة:</strong> سنتان فأكثر لحجز وقيادة السيارات.</span>
+                </p>
+                <p className="flex items-start gap-1.5">
+                  <span className="text-[var(--karya-accent)] font-bold">·</span>
+                  <span><strong>مدة الكراء:</strong> من 3 إلى 90 يوماً.</span>
+                </p>
+                <p className="flex items-start gap-1.5">
+                  <span className="text-[var(--karya-accent)] font-bold">·</span>
+                  <span><strong>الالتزام المالي:</strong> عربون تأكيد 10% عبر المنصة، و90% مباشرة للوكالة عند الاستلام، وضمانة مستقلة محددة مسبقاً لكل سيارة دون شيك ضمان.</span>
+                </p>
+              </div>
+            </details>
+
+            {/* High-Visibility WhatsApp Support Card */}
             {hasWhatsApp && (
               <a
                 href={whatsappHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={`تواصل مع دعم Karya عبر واتساب (${PLATFORM_WHATSAPP_DISPLAY})`}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#173B57] hover:bg-[var(--karya-action)] border border-white/15 text-white px-4 py-2.5 min-h-[44px] text-xs font-extrabold whitespace-nowrap karya-section-transition transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                className="group flex flex-col gap-1.5 p-3 rounded-xl bg-gradient-to-r from-emerald-950/40 to-[#173B57] hover:from-emerald-900/50 hover:to-[var(--karya-action)] border border-emerald-500/25 hover:border-emerald-400/50 text-white karya-section-transition transition-all shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
               >
-                <MessageCircle className="w-4 h-4 shrink-0 text-[var(--karya-accent)]" aria-hidden="true" />
-                <span>دعم واتساب</span>
-                <span dir="ltr" className="font-mono-tabular text-slate-200">
-                  {PLATFORM_WHATSAPP_DISPLAY}
-                </span>
-                <ArrowUpLeft className="w-3.5 h-3.5 shrink-0 text-slate-300" aria-hidden="true" />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-emerald-500/20 flex items-center justify-center shrink-0 text-emerald-400 group-hover:scale-105 transition-transform">
+                      <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                    <span className="text-xs font-bold text-white">مساعدة فورية عبر واتساب</span>
+                  </div>
+                  <ArrowUpLeft className="w-3.5 h-3.5 shrink-0 text-slate-300 group-hover:-translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" aria-hidden="true" />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300 pt-0.5 border-t border-white/5">
+                  <span>استفسر عن حجزك أو سيارتك</span>
+                  <span dir="ltr" className="font-mono-tabular font-medium text-emerald-300">
+                    {PLATFORM_WHATSAPP_DISPLAY}
+                  </span>
+                </div>
               </a>
             )}
           </div>
         </div>
       </div>
 
-      {/* Bottom Copyright Strip + Preserved Hidden Admin Entry */}
-      <div className="bg-[#0B1F30]/85 border-t border-white/10">
+      {/* Bottom Copyright Strip + Trust Badge & Admin Entry */}
+      <div className="bg-[#0B1F30]/90 border-t border-white/10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:pr-8 md:pl-44 lg:pl-44 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-300">
-          <div onClick={onCopyrightClick} className="select-none cursor-default text-center sm:text-right">
-            © Karya — كراء السيارات في المغرب بشروط واضحة وثقة متبادلة
+          <div
+            onClick={onCopyrightClick}
+            className="select-none cursor-default text-center sm:text-right flex flex-wrap items-center justify-center sm:justify-start gap-x-2 gap-y-1"
+          >
+            <span>© Karya — كراء السيارات في المغرب بشروط واضحة وثقة متبادلة</span>
+            <span className="text-slate-500 hidden sm:inline" aria-hidden="true">·</span>
+            <span className="text-slate-400">المملكة المغربية</span>
           </div>
-          {route === 'discover' && (
-            <div className="flex items-center">
+
+          <div className="flex items-center">
+            {route === 'discover' && (
               <button
                 type="button"
                 onClick={onOpenAdminEntry}
                 aria-label="دخول الإدارة"
-                title=""
-                className="text-slate-400/45 hover:text-slate-200 karya-section-transition transition-colors p-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                className="inline-flex items-center gap-1.5 text-slate-300/80 hover:text-white karya-section-transition transition-colors py-1 px-2 rounded-md hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
               >
-                <Lock className="w-3 h-3" aria-hidden="true" />
+                <Lock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                <span className="text-[11px] font-medium">حجز آمن ومعلومات مؤكدة</span>
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </footer>
   );
 };
+
