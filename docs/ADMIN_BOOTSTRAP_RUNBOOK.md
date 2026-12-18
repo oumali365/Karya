@@ -108,7 +108,7 @@ WHERE table_schema = 'public'
   AND table_name = 'platform_admins'
   AND grantee IN ('PUBLIC', 'anon', 'authenticated');
 -- 3. التحقق عبر نقطة الصحة غير الحساسة (بدون كشف بريد أو أعداد)
--- GET /api/health?check=db -> يتحقق من databaseReachable=true و platformSettingsPresent=true و hasPlatformAdmin=true
+-- GET /api/health?check=db -> يتحقق من databaseReachable=true و platformSettingsPresent=true و hasPlatformAdmin=true و hasActivePlatformBanks=true
 ```
 
 ---
@@ -116,12 +116,16 @@ WHERE table_schema = 'public'
 ## 4. التحقق من متطلبات الخادم والبيئة (Vercel / Node.js)
 
 تأكد في إعدادات الخادم (مثل متغيرات بيئة Vercel الإنتاجية — وليس في ملفات الكود) من ضبط المتغيرات التالية:
-- `SUPABASE_URL` و `SUPABASE_SERVICE_ROLE_KEY`: إلزاميان لتحقق الخادم من JWT المسؤول عبر `getUser()` وقراءة `platform_admins` وتشغيل لوحة الإدارة.
-- `VITE_SUPABASE_URL` و `VITE_SUPABASE_ANON_KEY`: إلزاميان لتسجيل الدخول في المتصفح عبر Supabase Auth.
-- `ADMIN_SESSION_SECRET` و `RATE_LIMIT_SECRET`: سرّان عشوائيان مستقلان بطول **32 محرفاً على الأقل** لكل منهما (إلزاميان في بيئة الإنتاج).
-- `VOUCHER_SIGNING_SECRET`: سر مستقل بطول **32 محرفاً على الأقل** لتوقيع رموز QR لبطاقات الحجز وعزلها عن سر جلسات الإدارة.
-- `CRON_SECRET`: سر لمصادقة نقطة `/api/cron/expire-bookings` عند استخدام Vercel Cron أو مجدول خارجي.
-- `ADMIN_PIN` *(اختياري عند الاقتصار على Supabase Auth، أو مطلوب كمسار دخول سريع بالرمز السري)*.
+
+| المتغير | الضابط والغرض في مسار الإدارة |
+|---|---|
+| `SUPABASE_URL` و`SUPABASE_SERVICE_ROLE_KEY` | إلزاميان لتحقق الخادم من JWT المسؤول عبر `getUser()` وقراءة `platform_admins` وتشغيل لوحة الإدارة. |
+| `VITE_SUPABASE_URL` و`VITE_SUPABASE_ANON_KEY` | إلزاميان لتسجيل الدخول في المتصفح عبر Supabase Auth. |
+| `ADMIN_SESSION_SECRET` و`RATE_LIMIT_SECRET` | سرّان عشوائيان مستقلان بطول **32 محرفاً على الأقل** لكل منهما (إلزاميان في الإنتاج). |
+| `VOUCHER_SIGNING_SECRET` | سر مستقل بطول **32 محرفاً على الأقل** لتوقيع رموز QR لبطاقات الحجز وعزلها عن سر جلسات الإدارة. |
+| `CRON_SECRET` | سر لمصادقة نقطة `/api/cron/expire-bookings` (`16` محرفاً على الأقل في فحص الجاهزية). |
+| `ADMIN_PIN` | *(اختياري عند الاقتصار على Supabase Auth، أو مطلوب كمسار دخول سريع بالرمز السري لا يقل عن 4 محارف)*. |
+
 - **حالة سلسلة الترحيلات عند ربط قاعدة بيانات Supabase جديدة:** السلسلة المصدرية المُجمَّعة في `supabase/migrations/` تغطي `0001–0008` (مدمج فيها `admin_sessions` وإغلاق الصلاحيات وتصحيحات `0020–0026` السابقة) متبوعة بالبذور المرجعية الآمنة `supabase/seed.sql` (دون `seed.dev.sql` الوهمية في الإنتاج). على أي قاعدة قائمة، افحص `supabase_migrations.schema_migrations` قراءةً فقط أولاً، وعلى القاعدة الجديدة شغّل `0001–0008` بالترتيب ثم `seed.sql`.
 
 ---

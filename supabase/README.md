@@ -59,7 +59,7 @@ supabase/
 |---|---|---|
 | `payment-receipts` | خاصة (`Private`) | الوصول حصري للروابط الموقعة المؤقتة الصادرة من الخادم؛ لا توجد قراءة عامة. |
 | `car-photos` | عامة القراءة (`Public`) | مخصصة لعرض صور سيارات الأسطول المعتمدة. |
-| `agency-logos` (`0022`) | عامة القراءة للشعارات | قيود الحماية: حصر الرفع والتعديل والحذف خادمياً عبر `service_role` ومسار مرتبط بهوية الوكالة، حظر صيغة `SVG` منعاً لـ `XSS`، وحد أقصى للحجم `2 MB` وصيغ `PNG/WebP/JPG`. |
+| `agency-logos` | عامة القراءة للشعارات | قيود الحماية: حصر الرفع والتعديل والحذف خادمياً عبر `service_role` ومسار مرتبط بهوية الوكالة، حظر صيغة `SVG` منعاً لـ `XSS`، وحد أقصى للحجم `2 MB` وصيغ `PNG/WebP/JPG`. |
 
 ### 3.2 قناة البث اللحظي (`Realtime`)
 
@@ -100,24 +100,29 @@ supabase/
 
 تُضبط من لوحة تحكم Vercel (Project → Settings → Environment Variables):
 
-### أ. متغيرات الواجهة (مكشوفة للمتصفح — تبدأ بـ `VITE_*`)
-- `VITE_SUPABASE_URL`: رابط مشروع Supabase.
-- `VITE_SUPABASE_ANON_KEY`: مفتاح Supabase العام / Publishable Key الخاضع لسياسات RLS.
-- `VITE_SUPPORT_WHATSAPP`: رقم دعم الواتساب الاختياري.
-- `VITE_SITE_URL`: عنوان الموقع الأساسي للإنتاج (لـ Canonical SEO).
+### أ. متغيرات الواجهة في `.env.example` (4 متغيرات — تبدأ بـ `VITE_*`)
 
-### ب. متغيرات الخادم (سرية حصراً — لا تُكشف للمتصفح)
-- `SUPABASE_URL`: رابط Supabase للخادم.
-- `SUPABASE_SERVICE_ROLE_KEY`: مفتاح الخادم السري الحساس الذي يتجاوز RLS.
-- `ADMIN_PIN`: رمز PIN الإداري (اختياري عند الاقتصار على Supabase Auth).
-- `ADMIN_SESSION_SECRET`: سر توقيع جلسات الإدارة والوكالات (32 محرفاً على الأقل).
-- `RATE_LIMIT_SECRET`: سر مستقل لـ HMAC Rate Limiting (32 محرفاً على الأقل).
-- `VOUCHER_SIGNING_SECRET`: سر مستقل لتوقيع رموز QR لبطاقات الحجز وعزلها عن سر الجلسات (32 محرفاً على الأقل).
-- `CRON_SECRET`: مصادقة استدعاء نقطة Cron.
-- `ALLOWED_ORIGINS` و`SITE_URL`: النطاقات المسموح لها بالربط والطلبات عبر `CSRF/Origin`.
-- *(اختيارياً للتشغيل: `DISABLE_INTERNAL_CRON=true` لتعطيل مجدول `server.ts`، و`VITE_VERCEL_ENV`/`APP_URL` التلقائيين في منصات الاستضافة.)*
+| المتغير | الوظيفة |
+|---|---|
+| `VITE_SUPABASE_URL` | رابط مشروع Supabase. |
+| `VITE_SUPABASE_ANON_KEY` | مفتاح Supabase العام / Publishable Key الخاضع لسياسات RLS. |
+| `VITE_SUPPORT_WHATSAPP` | رقم دعم الواتساب الاختياري (الافتراضي `0772865632`). |
+| `VITE_SITE_URL` | عنوان الموقع الأساسي للإنتاج (لـ Canonical SEO). |
 
-*(ملاحظة: مفتاح `SUPABASE_ANON_KEY` في القالب غير مستهلك برمجياً والاعتماد على `VITE_SUPABASE_ANON_KEY`.)*
+### ب. متغيرات الخادم في `.env.example` (9 متغيرات — سرية حصراً)
+
+| المتغير | الوظيفة والضابط الأمني |
+|---|---|
+| `SUPABASE_URL` | رابط Supabase للخادم. |
+| `SUPABASE_SERVICE_ROLE_KEY` | مفتاح الخادم السري الحساس الذي يتجاوز RLS. |
+| `ADMIN_PIN` | رمز PIN الإداري (اختياري عند الاقتصار على Supabase Auth). |
+| `ADMIN_SESSION_SECRET` | سر توقيع جلسات الإدارة والوكالات (`32` محرفاً على الأقل في الإنتاج). |
+| `RATE_LIMIT_SECRET` | سر مستقل لـ HMAC Rate Limiting (`32` محرفاً على الأقل في الإنتاج). |
+| `VOUCHER_SIGNING_SECRET` | سر مستقل لتوقيع رموز QR لبطاقات الحجز (`32` محرفاً على الأقل في الإنتاج). |
+| `CRON_SECRET` | سر مصادقة نقطة Cron (`16` محرفاً على الأقل في فحص الجاهزية). |
+| `ALLOWED_ORIGINS` و`SITE_URL` | النطاقات المسموح لها بالربط والطلبات عبر `CSRF/Origin` والروابط الخادمية. |
+
+*(متغيرات تشغيلية اختيارية خارج `.env.example`: `DISABLE_INTERNAL_CRON=true` لتعطيل مجدول `server.ts`، و`VITE_VERCEL_ENV` و`APP_URL` التلقائيان في بيئات الاستضافة.)*
 
 يمكن توليد الأسرار القوية محلياً عبر:
 ```bash
@@ -163,7 +168,7 @@ openssl rand -hex 32
 
 بعد النشر، نفّذ الفحوص التالية للتأكد من سلامة الاستجابة:
 1. فتح الصفحة الرئيسية `/` والتأكد من تحميل الواجهة.
-2. التحقق من استجابة `GET /api/health` و`GET /api/health?check=db` (الرمز 200، واكتمال مؤشرات `readiness` غير الحساسة).
+2. التحقق من استجابة `GET /api/health` و`GET /api/health?check=db` (الرمز `200`، واكتمال مؤشرات `readiness` غير الحساسة ومنها `databaseReachable` و`platformSettingsPresent` و`hasPlatformAdmin` و`hasActivePlatformBanks`).
 3. فحص ترويسات `X-Robots-Tag` لمسارات `/admin-portal` و`/agency` و`/api/`.
 4. مراجعة سجلات وظائف Vercel Serverless Functions بحثاً عن أخطاء في الاتصال أو الإعدادات.
 
@@ -173,6 +178,7 @@ openssl rand -hex 32
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| `v2.9` | `2026-12-18` | إزالة الإشارة القديمة `(0022)` وملاحظة `SUPABASE_ANON_KEY` غير الموجود في `.env.example`، تحويل جرد المتغيرات الـ 13 إلى جداول، وتحديث مؤشرات `/api/health?check=db`. |
 | `v2.8` | `2026-12-16` | تجميع السلسلة (`0001–0026`) إلى **8 ملفات ترحيل أساسية (`0001–0008`)** مع الحفاظ على جميع الجداول والدوال والامتيازات وعقود `§7.1`. |
 | `v2.7` | `2026-12-15` | مواءمة السلسلة إلى `0001–0026`، فصل `seed.sql` عن `seed.dev.sql`، إضافة `VOUCHER_SIGNING_SECRET` و`/api/health?check=db` والمجدول الداخلي في `server.ts` وتوثيق عقود `§7.1`. |
 | `v2.6` | `2026-12-13` | إعادة هيكلة الدليل ليغطي بنية `supabase/`، خطوات تشغيل الترحيلات واختبارات `SQL` محلياً، تفاصيل حاويات `Storage` (`payment-receipts`، `car-photos`، `agency-logos`)، قائمة الفحص السابقة للنشر (`Preflight`)، ومتغيرات البيئة (`ALLOWED_ORIGINS`) وتصحيح وصف ترويسات `vercel.json` إلى `X-Robots-Tag`. |
