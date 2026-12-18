@@ -67,7 +67,7 @@ export const Footer: React.FC<FooterProps> = ({
 
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300 font-semibold">
               <span>
-                <span className="font-mono-tabular text-[var(--karya-accent)]">10%</span> عربون تأكيد
+                <span className="font-mono-tabular text-[var(--karya-accent)]">10%</span> (افتراضياً) عربون تأكيد
               </span>
               <span aria-hidden="true">·</span>
               <span>
@@ -174,9 +174,10 @@ export const Footer: React.FC<FooterProps> = ({
           <div className="space-y-3.5">
             <h2 className="text-sm font-extrabold text-white">الدعم وقواعد الحجز</h2>
             <p className="text-xs text-slate-300 leading-relaxed">
-              رخصة سياقة منذ سنتين على الأقل، مدة كراء ابتداءً من{' '}
-              <span className="font-mono-tabular">3</span> أيام،{' '}
-              <span className="font-mono-tabular">10%</span> عربون تأكيد عبر المنصة و
+              رخصة سياقة منذ سنتين على الأقل، مدة كراء من{' '}
+              <span className="font-mono-tabular">3</span> إلى{' '}
+              <span className="font-mono-tabular">90</span> يوماً،{' '}
+              <span className="font-mono-tabular">10%</span> (افتراضياً) عربون تأكيد بالتحويل البنكي عبر المنصة و
               <span className="font-mono-tabular">90%</span> مباشرة للوكالة عند الاستلام، وضمانة مستقلة من{' '}
               <span className="font-mono-tabular">0</span> إلى{' '}
               <span className="font-mono-tabular">3000</span> درهم حسب السيارة والوكالة دون شيك ضمان.

@@ -1,5 +1,5 @@
 /**
- * @reference docs/karya-technical-references/09_FRONTEND_AND_EXPERIENCE_ARCHITECTURE.md
+ * @reference docs/karya-technical-references/08_FRONTEND_ARCHITECTURE.md
  * مرجع القالب التجريبي: مستوحى من شريط شارات الأمان والثقة (Trust Badges Row) والبطاقات الزجاجية
  * المدمجة ضمن الهوية البصرية الرسمية لمنصة Karya.
  */
@@ -16,6 +16,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Banknote,
+  ArrowLeft,
+  Receipt,
 } from 'lucide-react';
 import {
   supabase,
@@ -37,6 +39,7 @@ import {
   formatAgenciesCountAr,
   formatCarsCountAr,
   groupCarsByAgency,
+  type CarSortMode,
 } from '../lib/agencyGrouping';
 import {
   computePriceBenchmark,
@@ -65,6 +68,8 @@ import type {
 interface CustomerPortalProps {
   onBookingCreated: (booking: CreatedBooking) => void;
   onGoToAgency: () => void;
+  recentBookings?: CreatedBooking[];
+  onOpenMyBookings?: () => void;
 }
 
 function getTodayLocalDate(): string {
@@ -79,44 +84,47 @@ function getDefaultPickupDate(): string {
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
 }
 
-const CUSTOMER_FAQS = [
-  {
-    q: 'كيف تعمل الضمانة المالية في Karya؟ وهل تتوفر جميع السيارات بدون ضمانة؟',
-    a: 'لا تتوفر جميع السيارات بدون ضمانة؛ إذ تختلف الضمانة المالية حسب السيارة والوكالة ضمن خيارات معتمدة من 0 درهم (بدون ضمانة مالية) إلى 3000 درهم كحد أقصى (0 أو 1000 أو 2000 أو 3000 درهم) دون شيك ضمان. تظهر قيمة الضمانة الخاصة بكل سيارة قبل الحجز، وهي مستقلة تماماً عن عربون تأكيد الحجز وتُسوّى مباشرة مع الوكالة عند الاستلام وتُسترد عند الإرجاع بالحالة المتفق عليها.',
-  },
-  {
-    q: 'ما هو عربون تأكيد الحجز (10%)، ومتى أدفع الـ 90% المتبقية؟',
-    a: 'تؤدي 10% من قيمة الكراء عبر Karya كعربون لتأكيد الحجز، وهو جزء من السعر الإجمالي للكراء وليس رسماً إضافياً. أما المبلغ المتبقي (90%) فتؤديه مباشرة للوكالة عند استلام السيارة بعد معاينتها وتوقيع العقد، ولا تتسلم Karya هذا المبلغ.',
-  },
-  {
-    q: 'كيف أسترجع عربون تأكيد الحجز (10%) إذا اعتذرت الوكالة أو تعذّر التسليم؟',
-    a: 'إذا اعتذرت الوكالة عن توفير السيارة أو تعذّر تسليمها في الموعد، يمكنك طلب استرجاع عربون تأكيد الحجز (10%) كاملاً من صفحة «حجوزاتي» مع إدخال رقم حسابك البنكي أو رقم هاتفك للاسترجاع وفق المسطرة الإدارية المعتمدة، كما يمكن لفريق Karya اقتراح سيارة بديلة في نفس المدينة.',
-  },
-  {
-    q: 'ما هي شروط الحجز وأقدمية رخصة السياقة المطلوبة؟',
-    a: 'لإتمام الحجز عبر Karya يلزم: بطاقة وطنية سارية، رخصة سياقة أقدميتها سنتان على الأقل (24 شهراً)، ومدة كراء لا تقل عن 3 أيام، مع مطابقة الوثائق الأصلية عند الاستلام.',
-  },
-  {
-    q: 'هل أوقّع عقد كراء رسمي مع الوكالة؟',
-    a: 'نعم. عند استلام السيارة توقّع عقد الكراء الرسمي مع الوكالة وتوثّق حالة السيارة. اختيار «بدون ضمانة مالية» يخص الضمانة المالية فقط ولا يُلغي العقد القانوني أو شروط الكراء.',
-  },
-  {
-    q: 'كيف أتابع حجزي بعد رفع وصل الدفع؟',
-    a: 'من صفحة «حجوزاتي»، أدخل رمز الحجز ورقم الهاتف المسجل لمتابعة كل المراحل خطوة بخطوة، وتقييم الوكالة بعد إرجاع السيارة، أو الإبلاغ فوراً عن أي محاولة كراء خارج المنصة.',
-  },
-  {
-    q: 'ماذا لو اختلفت شروط السيارة أو الضمانة عند الوصول للوكالة؟',
-    a: 'الوكالة ملزمة بالسعر الإجمالي والمبلغ المتبقي (90%) وقيمة الضمانة المالية المثبتة عند إنشاء حجزك. في حال وجود أي مخالفة أو مطالبة بمبلغ إضافي أو شيك ضمان، قدّم بلاغاً فورياً من «حجوزاتي» وسيتدخل فريق Karya لمراجعته وفق القواعد المعتمدة.',
-  },
-  {
-    q: 'ماذا يحدث إذا تغيّبت عن الموعد أو كانت رخصتي أقل من سنتين؟',
-    a: 'في حال عدم الحضور في الموعد المحدد أو عدم استيفاء شرط السنتين في رخصة السياقة عند المعاينة، يحق للوكالة رفض التسليم وتوثيق المخالفة، ولا يُسترجع عربون تأكيد الحجز (10%).',
-  },
-];
+function buildCustomerFaqs(
+  commissionPercent: number,
+  agencyPayoutPercent: number,
+  maxDepositAmount: number,
+  minLicenseYears: number,
+) {
+  const depositRangeText =
+    maxDepositAmount === 3000
+      ? 'من 0 درهم (بدون ضمانة مالية) إلى 3000 درهم كحد أقصى'
+      : `من 0 درهم (بدون ضمانة مالية) إلى ${maxDepositAmount} درهم كحد أقصى`;
+  const minLicenseLabel = formatLicenseYearsLabelAr(minLicenseYears);
+
+  return [
+    {
+      q: 'كيف تعمل الضمانة المالية في Karya؟ وهل تتوفر جميع السيارات بدون ضمانة؟',
+      a: `لا تتوفر جميع السيارات بدون ضمانة؛ إذ تُحدَّد الضمانة المالية حسب السيارة والوكالة بمرونة ${depositRangeText} دون شيك ضمان. تظهر قيمة الضمانة الخاصة بكل سيارة قبل الحجز، وهي مستقلة تماماً عن عربون تأكيد الحجز وتُسوّى مباشرة مع الوكالة عند الاستلام وتُسترد عند الإرجاع بالحالة المتفق عليها.`,
+    },
+    {
+      q: `ما هو عربون تأكيد الحجز (${commissionPercent}% افتراضياً)، ومتى أدفع المبلغ المتبقي؟`,
+      a: `تؤدي ${commissionPercent}% (افتراضياً أو حسب إعداد الوكالة) بالتحويل البنكي عبر Karya مع إرفاق الوصل خلال ساعتين لتأكيد الحجز، وهو جزء من السعر الإجمالي وليس رسماً إضافياً. أما المبلغ المتبقي (${agencyPayoutPercent}% افتراضياً) فتؤديه مباشرة للوكالة عند الاستلام بعد المعاينة وتوقيع العقد، ولا تتسلم Karya هذا المبلغ.`,
+    },
+    {
+      q: 'ماذا لو تعذّر التسليم أو اعتذرت الوكالة عن الحجز؟',
+      a: `عند اعتذار الوكالة أو تعذّر توفير السيارة، يمكنك طلب استرجاع عربون تأكيد الحجز (${commissionPercent}% افتراضياً) كاملاً من صفحة «حجوزاتي» عبر حسابك البنكي أو هاتفك، أو اعتماد تحويل محمي لسيارة بديلة من فريق Karya ضمن نفس الشروط السعرية والضمانة المتفق عليها دون زيادة مخفية.`,
+    },
+    {
+      q: 'ما هي شروط الأهلية والعقد الرسمي عند الاستلام؟',
+      a: `يشترط إحضار البطاقة الوطنية السارية ورخصة سياقة أقدميتها ${minLicenseLabel} على الأقل، لمدة كراء من 3 إلى 90 يوماً، مع توقيع العقد الرسمي ومحضر الحالة لدى الوكالة. في حال التغيّب عن الموعد أو نقص شروط الرخصة يحق للوكالة رفض التسليم ولا يُسترجع عربون التأكيد.`,
+    },
+    {
+      q: 'كيف أتابع حجزي وأضمن التزام الوكالة بالسعر والضمانة؟',
+      a: 'من صفحة «حجوزاتي» برمز الحجز ورقم الهاتف يمكنك متابعة المراحل وتنزيل تذكرة QR وتقييم الوكالة بعد الإرجاع. الوكالة ملزمة بالسعر الإجمالي والضمانة المثبتين عند الحجز، ويمكنك إرسال بلاغ فوري وسري لأي مخالفة أو طلب خارج المنصة.',
+    },
+  ];
+}
 
 export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   onBookingCreated,
   onGoToAgency,
+  recentBookings = [],
+  onOpenMyBookings,
 }) => {
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() =>
     getCachedPlatformSettings(),
@@ -139,6 +147,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [transmissionFilter, setTransmissionFilter] = useState<'all' | TransmissionType>('all');
   const [maxDailyPriceFilter, setMaxDailyPriceFilter] = useState<number | null>(null);
   const [zeroDepositOnly, setZeroDepositOnly] = useState<boolean>(false);
+  const [availableNowOnly, setAvailableNowOnly] = useState<boolean>(false);
+  const [sortMode, setSortMode] = useState<CarSortMode>('recommended');
   const [viewMode, setViewMode] = useState<'agencies' | 'cars'>('agencies');
   const [selectedCar, setSelectedCar] = useState<CarOffer | null>(null);
 
@@ -251,6 +261,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     setTransmissionFilter('all');
     setMaxDailyPriceFilter(null);
     setZeroDepositOnly(false);
+    setAvailableNowOnly(false);
   }, [selectedCity]);
 
   useEffect(() => {
@@ -330,6 +341,20 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       .sort((a, b) => b.count - a.count || a.brand.localeCompare(b.brand, 'en'));
   }, [cars]);
 
+  const latestBooking = useMemo(() => {
+    if (!recentBookings || recentBookings.length === 0) return null;
+    const priorityStatuses = new Set([
+      'pending_payment',
+      'payment_uploaded',
+      'payment_verified',
+      'confirmed',
+      'ready_for_pickup',
+      'car_delivered',
+      'rental_in_progress',
+    ]);
+    return recentBookings.find((b) => priorityStatuses.has(b.status)) || recentBookings[0];
+  }, [recentBookings]);
+
   const filteredCars = useMemo(
     () =>
       filterCarOffers(cars, {
@@ -337,14 +362,25 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         transmissionFilter,
         maxDailyPrice: maxDailyPriceFilter,
         zeroDepositOnly,
+        availableNowOnly,
+        sortMode,
         settings: platformSettings,
       }),
-    [cars, brandFilter, transmissionFilter, maxDailyPriceFilter, zeroDepositOnly, platformSettings],
+    [
+      cars,
+      brandFilter,
+      transmissionFilter,
+      maxDailyPriceFilter,
+      zeroDepositOnly,
+      availableNowOnly,
+      sortMode,
+      platformSettings,
+    ],
   );
 
   const agencyGroups = useMemo(
-    () => groupCarsByAgency(filteredCars),
-    [filteredCars],
+    () => groupCarsByAgency(filteredCars, sortMode),
+    [filteredCars, sortMode],
   );
 
   const priceBenchmarkMap = useMemo(() => {
@@ -363,7 +399,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       {/* ===================== SCREEN 1: HERO ===================== */}
       <section
         aria-label="المقدمة والبحث في Karya"
-        className="relative w-full overflow-hidden bg-gradient-to-br from-[#173B57] via-[#1B4A6D] to-[#102B40] min-h-[390px] sm:min-h-[440px] lg:min-h-[470px] flex flex-col justify-end pt-9 sm:pt-12 pb-24 sm:pb-28 lg:pb-32"
+        className="relative w-full overflow-hidden bg-gradient-to-br from-[#173B57] via-[#1B4A6D] to-[#102B40] min-h-[320px] sm:min-h-[370px] lg:min-h-[400px] flex flex-col justify-end pt-7 sm:pt-10 pb-20 sm:pb-24 lg:pb-24"
       >
         <img
           src={HERO_IMAGE_URL}
@@ -392,7 +428,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         />
 
         <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="max-w-3xl space-y-4 sm:space-y-5">
+          <div className="max-w-3xl space-y-3.5 sm:space-y-4">
             {/* Brand signature kicker */}
             <div className="inline-flex flex-wrap items-center gap-2.5 text-xs sm:text-sm font-bold text-slate-100">
               <span
@@ -405,11 +441,11 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 </span>
               </span>
               <span className="w-px h-3.5 bg-white/30" aria-hidden="true" />
-              <span className="text-slate-100/95">منصة كراء السيارات في المغرب</span>
+              <span className="text-slate-100/95">منصة كراء السيارات في 12 مدينة مغربية</span>
             </div>
 
-            <div className="space-y-2.5">
-              <h1 className="text-[25px] sm:text-4xl lg:text-[42px] font-extrabold text-white leading-[1.3] [text-wrap:balance]">
+            <div className="space-y-2">
+              <h1 className="text-[25px] sm:text-4xl lg:text-[42px] font-extrabold text-white leading-[1.28] [text-wrap:balance]">
                 اكري سيارتك من وكالات موثقة،{' '}
                 <span className="text-[var(--karya-accent)]">
                   بأسعار واضحة وشروط شفافة.
@@ -417,53 +453,57 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               </h1>
 
               <p className="text-slate-100/95 text-sm sm:text-base lg:text-[17px] leading-relaxed font-medium max-w-2xl">
-                قارن عروض السيارات في مدينتك، وأكّد حجزك بأداء{' '}
-                <strong className="font-extrabold text-white">{commissionPercent}%</strong> عربون تأكيد عبر المنصة، والـ{' '}
+                قارن عروض السيارات في مدينتك، وأكّد حجزك بتحويل بنكي لـ{' '}
+                <strong className="font-extrabold text-white">{commissionPercent}%</strong> (افتراضياً) كعربون تأكيد عبر المنصة، والـ{' '}
                 <strong className="font-extrabold text-white">{agencyPayoutPercent}%</strong> المتبقية مباشرة للوكالة عند الاستلام.
               </p>
             </div>
 
-            {/* Concise Eligibility & Guarantee Conditions */}
-            <ul
+            {/* Unboxed Inline Trust & Eligibility Strip */}
+            <p
               aria-label="الشروط الأساسية للاستفادة من خدمة Karya"
-              className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 rounded-xl bg-[#102B40]/55 border border-white/15 px-3.5 py-3 sm:px-4 sm:py-3.5 text-xs sm:text-[13px] font-semibold text-slate-100 max-w-2xl backdrop-blur-[2px]"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs sm:text-[13px] font-semibold text-slate-100/95 leading-relaxed pt-0.5"
             >
-              <li className="flex items-start gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck
-                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0 mt-0.5"
+                  className="w-3.5 h-3.5 text-[var(--karya-accent)] shrink-0"
                   aria-hidden="true"
                 />
                 <span>
-                  أقدمية رخصة السياقة:{' '}
+                  رخصة السياقة:{' '}
                   <strong className="font-extrabold text-white">
                     {platformSettings.min_license_years === 2
                       ? 'سنتان على الأقل'
                       : `${formatLicenseYearsLabelAr(platformSettings.min_license_years)} على الأقل`}
                   </strong>
                 </span>
-              </li>
-              <li className="flex items-start gap-2 min-w-0">
+              </span>
+              <span className="text-white/40" aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1.5">
                 <Clock
-                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0 mt-0.5"
+                  className="w-3.5 h-3.5 text-[var(--karya-accent)] shrink-0"
                   aria-hidden="true"
                 />
                 <span>
-                  الحد الأدنى لمدة الكراء:{' '}
-                  <strong className="font-extrabold text-white">3 أيام</strong>
+                  المدة: <strong className="font-extrabold text-white">3 إلى 90 يوماً</strong>
                 </span>
-              </li>
+              </span>
               {!platformSettings.allow_check_guarantee && (
-                <li className="flex items-start gap-2 min-w-0">
-                  <CheckCircle2
-                    className="w-4 h-4 text-[var(--karya-accent)] shrink-0 mt-0.5"
-                    aria-hidden="true"
-                  />
-                  <span>لا يُطلب شيك ضمان</span>
-                </li>
+                <>
+                  <span className="text-white/40" aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2
+                      className="w-3.5 h-3.5 text-[var(--karya-accent)] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>لا يُطلب شيك ضمان</span>
+                  </span>
+                </>
               )}
-              <li className="flex items-start gap-2 min-w-0">
+              <span className="text-white/40" aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1.5">
                 <Banknote
-                  className="w-4 h-4 text-[var(--karya-accent)] shrink-0 mt-0.5"
+                  className="w-3.5 h-3.5 text-[var(--karya-accent)] shrink-0"
                   aria-hidden="true"
                 />
                 <span>
@@ -472,11 +512,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     {platformSettings.allow_zero_deposit
                       ? `من 0 إلى ${platformSettings.max_deposit_amount} درهم`
                       : `حتى ${platformSettings.max_deposit_amount} درهم`}
-                  </strong>{' '}
-                  حسب السيارة والوكالة
+                  </strong>
                 </span>
-              </li>
-            </ul>
+              </span>
+            </p>
           </div>
         </div>
       </section>
@@ -484,7 +523,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       {/* ===================== OVERLAPPING SEARCH CARD ===================== */}
       <div
         id="hero-search"
-        className="relative z-20 max-w-5xl mx-auto px-4 sm:px-6 -mt-14 sm:-mt-20 scroll-mt-20"
+        className="relative z-20 max-w-5xl mx-auto px-4 sm:px-6 -mt-12 sm:-mt-16 scroll-mt-20"
       >
         <form
           onSubmit={handleDiscoverClick}
@@ -540,9 +579,12 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             <div className="min-w-0">
               <label
                 htmlFor="hero-pickup-date"
-                className="block text-xs sm:text-[13px] font-extrabold text-[var(--karya-primary)] mb-1.5"
+                className="flex items-center justify-between gap-2 text-xs sm:text-[13px] font-extrabold text-[var(--karya-primary)] mb-1.5"
               >
-                تاريخ الاستلام
+                <span>تاريخ الاستلام</span>
+                <span className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
+                  ابتداءً من اليوم
+                </span>
               </label>
               <div className="group relative">
                 <Calendar
@@ -577,7 +619,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               >
                 <span>عدد أيام الكراء</span>
                 <span className="text-[11px] font-semibold text-[var(--karya-text-muted)]">
-                  3 أيام فأكثر
+                  3 إلى 90 يوماً
                 </span>
               </label>
               <div className="group relative">
@@ -595,7 +637,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   }}
                   className={`${fieldClasses} appearance-none pr-10 pl-8 cursor-pointer`}
                 >
-                  {[3, 4, 5, 7, 10, 14, 30].map((d) => (
+                  {[3, 4, 5, 7, 10, 14, 21, 30, 45, 60, 90].map((d) => (
                     <option key={d} value={d}>
                       {formatDaysAr(d)}
                     </option>
@@ -635,15 +677,15 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 aria-hidden="true"
               />
               <span>
-                تظهر الضمانة المالية (
+                الضمانة المالية (
                 {platformSettings.allow_zero_deposit
                   ? `من 0 إلى ${platformSettings.max_deposit_amount} درهم`
                   : `حتى ${platformSettings.max_deposit_amount} درهم`}
-                ) بوضوح في كل عرض وتختلف حسب السيارة والوكالة، بشكل مستقل عن عربون الحجز.
+                ) مستقلة حسب كل سيارة، ودفع العربون بالتحويل البنكي مع إرفاق الوصل خلال ساعتين.
               </span>
             </p>
             <span className="font-bold text-[var(--karya-primary)] whitespace-nowrap shrink-0">
-              {commissionPercent}% عربون تأكيد · {agencyPayoutPercent}% للوكالة عند الاستلام
+              {commissionPercent}% (افتراضياً) عربون تأكيد · {agencyPayoutPercent}% للوكالة عند الاستلام
             </span>
           </div>
         </form>
@@ -660,6 +702,43 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         id="fleet-offers"
         className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-7 sm:pt-5 sm:pb-10 space-y-3.5 scroll-mt-16 karya-reveal"
       >
+        {latestBooking && onOpenMyBookings && (
+          <div
+            aria-label="متابعة حجزك الأخير"
+            className="rounded-2xl border border-[var(--karya-action)]/30 bg-[var(--karya-action-soft)]/55 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+              <Receipt
+                className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5 sm:mt-0"
+                aria-hidden="true"
+              />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-xs sm:text-[13px] font-extrabold text-[var(--karya-primary)] truncate">
+                  لديك حجز مسجل: <span className="font-mono-tabular">{latestBooking.booking_code}</span> ·{' '}
+                  {latestBooking.car_label}
+                </p>
+                <p className="text-[11.5px] sm:text-xs font-medium text-[var(--karya-text-muted)]">
+                  {latestBooking.status === 'pending_payment'
+                    ? 'بانتظار إرفاق وصل التحويل البنكي خلال ساعتين لتفادي إلغاء الطلب تلقائياً.'
+                    : `حجزك محفوظ على هذا الجهاز (${getCityLabelAr(latestBooking.city)}) — تابع حالته أو حمّل التذكرة.`}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenMyBookings}
+              className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white px-4 py-2 text-xs font-extrabold transition-colors cursor-pointer"
+            >
+              <span>
+                {latestBooking.status === 'pending_payment'
+                  ? 'إرفاق الوصل ومتابعة الحجز'
+                  : 'متابعة حجزي'}
+              </span>
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -740,10 +819,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               </button>
             </div>
 
-            {/* 2-Column Pill Filter Grid: Transmission + Price Caps + Zero Deposit */}
+            {/* Responsive Pill Filter Grid: Transmission + Price Caps + Zero Deposit + Available Only */}
             {!loadingCars && cars.length > 0 && (
               <div className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   <button
                     type="button"
                     aria-pressed={transmissionFilter === 'automatic'}
@@ -823,6 +902,27 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       <span>بدون ضمانة مالية</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    aria-pressed={availableNowOnly}
+                    onClick={() => setAvailableNowOnly((v) => !v)}
+                    className={`w-full whitespace-nowrap rounded-full border px-3 py-2.5 min-h-[44px] text-xs sm:text-[13px] font-extrabold text-center inline-flex items-center justify-center gap-1.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] ${
+                      availableNowOnly
+                        ? 'bg-[var(--karya-primary)] border-[var(--karya-primary)] text-white shadow-xs'
+                        : 'bg-[var(--karya-bg)]/85 border-[var(--karya-border)] text-[var(--karya-primary)] hover:border-[var(--karya-action)]/45 hover:bg-[var(--karya-action-soft)]/45'
+                    }`}
+                  >
+                    <CheckCircle2
+                      className={`w-4 h-4 shrink-0 ${
+                        availableNowOnly
+                          ? 'text-[var(--karya-accent)]'
+                          : 'text-[var(--karya-action)]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>المتاحة الآن فقط</span>
+                  </button>
                 </div>
 
                 {/* Brand Filter Strip (when multiple brands are available) */}
@@ -885,9 +985,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             )}
           </div>
 
-          {/* Balanced Results Summary & Inline Reset */}
+          {/* Balanced Results Summary, Quick Sort & Inline Reset */}
           {!loadingCars && filteredCars.length > 0 && (
-            <div className="pt-1 pb-0.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="pt-1 pb-0.5 flex flex-wrap items-center justify-between gap-2.5">
               <p className="text-[13.5px] sm:text-sm font-semibold text-[var(--karya-text-muted)] leading-relaxed">
                 تم العثور على{' '}
                 <strong className="font-extrabold text-[var(--karya-primary)]">
@@ -900,23 +1000,48 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 للحجز
               </p>
 
-              {(brandFilter !== 'all' ||
-                transmissionFilter !== 'all' ||
-                maxDailyPriceFilter !== null ||
-                zeroDepositOnly) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBrandFilter('all');
-                    setTransmissionFilter('all');
-                    setMaxDailyPriceFilter(null);
-                    setZeroDepositOnly(false);
-                  }}
-                  className="whitespace-nowrap text-xs font-bold text-[var(--karya-action)] hover:text-[var(--karya-primary)] hover:underline px-1.5 py-1 transition-colors"
-                >
-                  مسح الفلاتر
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-1.5">
+                  <label
+                    htmlFor="fleet-sort-select"
+                    className="text-xs font-bold text-[var(--karya-text-muted)] whitespace-nowrap"
+                  >
+                    الترتيب:
+                  </label>
+                  <select
+                    id="fleet-sort-select"
+                    value={sortMode}
+                    onChange={(e) => setSortMode(e.target.value as CarSortMode)}
+                    className="rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] px-2.5 py-1.5 text-xs font-bold text-[var(--karya-primary)] focus:border-[var(--karya-action)] focus:outline-none cursor-pointer"
+                  >
+                    <option value="recommended">الموصى به (الثقة والتوفر)</option>
+                    <option value="price_asc">الأقل سعراً يومياً</option>
+                    <option value="deposit_asc">الأقل ضمانة مالية</option>
+                  </select>
+                </div>
+
+                {(brandFilter !== 'all' ||
+                  transmissionFilter !== 'all' ||
+                  maxDailyPriceFilter !== null ||
+                  zeroDepositOnly ||
+                  availableNowOnly ||
+                  sortMode !== 'recommended') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBrandFilter('all');
+                      setTransmissionFilter('all');
+                      setMaxDailyPriceFilter(null);
+                      setZeroDepositOnly(false);
+                      setAvailableNowOnly(false);
+                      setSortMode('recommended');
+                    }}
+                    className="whitespace-nowrap text-xs font-bold text-[var(--karya-action)] hover:text-[var(--karya-primary)] hover:underline px-1.5 py-1 transition-colors cursor-pointer"
+                  >
+                    مسح الفلاتر
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1004,6 +1129,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   setTransmissionFilter('all');
                   setMaxDailyPriceFilter(null);
                   setZeroDepositOnly(false);
+                  setAvailableNowOnly(false);
                 }}
                 className="inline-flex items-center gap-1.5 mt-2 px-5 py-2.5 rounded-lg bg-[var(--karya-primary)] text-white text-sm font-bold hover:bg-[var(--karya-primary-hover)] transition-colors"
               >
@@ -1015,7 +1141,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           <AgencyGroupList
             groups={agencyGroups}
             searchDays={searchDays}
-            resetKey={`${selectedCity}::${brandFilter}::${transmissionFilter}::${maxDailyPriceFilter ?? 'any'}::${zeroDepositOnly}::${searchPickupDate}::${searchDays}`}
+            resetKey={`${selectedCity}::${brandFilter}::${transmissionFilter}::${maxDailyPriceFilter ?? 'any'}::${zeroDepositOnly}::${availableNowOnly}::${sortMode}::${searchPickupDate}::${searchDays}`}
             onSelectCar={setSelectedCar}
             priceBenchmarkMap={priceBenchmarkMap}
             settings={platformSettings}
@@ -1071,9 +1197,14 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       <FaqSection
         id="faq"
         title="الأسئلة الشائعة – الزبائن"
-        subtitle="كل ما تحتاج معرفته حول الأسعار، الضمانة المالية، وشروط الحجز عبر Karya"
+        subtitle="إجابات مركّزة حول العربون، الضمانة المالية، وشروط الحجز والحماية عبر Karya"
         ariaLabel="أسئلة شائعة تهمّ عملاء Karya"
-        items={CUSTOMER_FAQS}
+        items={buildCustomerFaqs(
+          commissionPercent,
+          agencyPayoutPercent,
+          platformSettings.max_deposit_amount,
+          platformSettings.min_license_years,
+        )}
         className="max-w-6xl mx-auto px-4 sm:px-6 py-7 sm:py-10 pb-12 sm:pb-14 border-t border-[var(--karya-border)]/75 scroll-mt-16"
       />
 

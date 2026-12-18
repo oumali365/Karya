@@ -1,5 +1,5 @@
 /**
- * @reference docs/karya-technical-references/09_FRONTEND_AND_EXPERIENCE_ARCHITECTURE.md
+ * @reference docs/karya-technical-references/08_FRONTEND_ARCHITECTURE.md
  * مرجع القالب التجريبي: مستوحى من نمط أكورديون الأسئلة الشائعة فائق الخفة (Zero-Dependency Accordion)
  * مع الالتزام التام بالهوية البصرية واللوحة اللونية لمنصة Karya (الأزرق الأطلسي والنيلي وخط Cairo).
  */

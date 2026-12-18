@@ -2,8 +2,74 @@ export type SeoAppRoute = 'discover' | 'bookings' | 'agency' | 'admin';
 
 export interface RouteSeoConfig {
   title: string;
+  description: string;
   robots: 'index, follow' | 'noindex, nofollow';
   canonicalUrl: string | null;
+  structuredDataJsonLd?: string | null;
+}
+
+const DISCOVER_DESCRIPTION =
+  'منصة مغربية لكراء السيارات من وكالات موثّقة في 12 مدينة بأسعار واضحة، ضمانة مالية مرنة دون شيك، وتأكيد الحجز بالتحويل البنكي الآمن.';
+
+export function buildLandingStructuredDataJsonLd(canonicalUrl: string | null): string {
+  const autoRentalEntity: Record<string, unknown> = {
+    '@type': 'AutoRental',
+    name: 'Karya',
+    description: DISCOVER_DESCRIPTION,
+    areaServed: {
+      '@type': 'Country',
+      name: 'Morocco',
+    },
+    inLanguage: 'ar',
+    priceRange: '$$',
+  };
+
+  if (canonicalUrl) {
+    autoRentalEntity.url = canonicalUrl;
+  }
+
+  const faqEntity = {
+    '@type': 'FAQPage',
+    mainEntity: [
+      {
+        '@type': 'Question',
+        name: 'كيف تعمل الضمانة المالية في Karya؟ وهل تتوفر جميع السيارات بدون ضمانة؟',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'لا تتوفر جميع السيارات بدون ضمانة؛ إذ تُحدَّد الضمانة المالية حسب السيارة والوكالة بمرونة من 0 درهم (بدون ضمانة مالية) إلى 3000 درهم كحد أقصى دون شيك ضمان، وتظهر واضحة قبل الحجز.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'ما هو عربون تأكيد الحجز، ومتى أدفع المبلغ المتبقي؟',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'تؤدي نسبة عربون التأكيد (10% افتراضياً أو حسب إعداد الوكالة) بالتحويل البنكي عبر المنصة مع إرفاق الوصل خلال ساعتين، بينما يُؤدّى المبلغ المتبقي مباشرة للوكالة عند استلام السيارة.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'ماذا لو تعذّر التسليم أو اعتذرت الوكالة عن الحجز؟',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'يمكنك طلب استرجاع عربون تأكيد الحجز كاملاً من صفحة «حجوزاتي»، أو اعتماد تحويل محمي لسيارة بديلة من فريق Karya ضمن نفس الشروط السعرية والضمانة المتفق عليها دون زيادة مخفية.',
+        },
+      },
+      {
+        '@type': 'Question',
+        name: 'ما هي شروط الأهلية والعقد الرسمي عند الاستلام؟',
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: 'يشترط إحضار البطاقة الوطنية السارية ورخصة سياقة أقدميتها سنتان على الأقل، لمدة كراء من 3 إلى 90 يوماً، مع توقيع العقد الرسمي ومحضر الحالة لدى الوكالة.',
+        },
+      },
+    ],
+  };
+
+  return JSON.stringify({
+    '@context': 'https://schema.org',
+    '@graph': [autoRentalEntity, faqEntity],
+  });
 }
 
 export interface CanonicalResolutionContext {
@@ -227,10 +293,13 @@ export function getRouteSeoConfig(
       runtimeOrigin: options.runtimeOrigin,
       vercelEnv: options.vercelEnv,
     });
+    const canonicalUrl = origin ? `${origin}/` : null;
     return {
       title: 'Karya — كراء السيارات بالمغرب',
+      description: DISCOVER_DESCRIPTION,
       robots: 'index, follow',
-      canonicalUrl: origin ? `${origin}/` : null,
+      canonicalUrl,
+      structuredDataJsonLd: buildLandingStructuredDataJsonLd(canonicalUrl),
     };
   }
 
@@ -238,27 +307,35 @@ export function getRouteSeoConfig(
     case 'bookings':
       return {
         title: 'حجوزاتي وتتبع الطلب — Karya',
+        description: 'متابعة حالة حجزك، إرفاق وصل التحويل البنكي، وتنزيل بطاقة الاستلام الموثقة في Karya.',
         robots: 'noindex, nofollow',
         canonicalUrl: null,
+        structuredDataJsonLd: null,
       };
     case 'agency':
       return {
         title: 'بوابة الوكالات الشريكة — Karya',
+        description: 'بوابة وكالات كراء السيارات لإدارة الأسطول، تأكيد الحجوزات، ومحاضر التسليم الرقمية.',
         robots: 'noindex, nofollow',
         canonicalUrl: null,
+        structuredDataJsonLd: null,
       };
     case 'admin':
       return {
         title: 'لوحة الإدارة — Karya',
+        description: 'لوحة العمليات الإدارية لمنصة Karya.',
         robots: 'noindex, nofollow',
         canonicalUrl: null,
+        structuredDataJsonLd: null,
       };
     case 'discover':
     default:
       return {
         title: 'حجوزاتي وتتبع الطلب — Karya',
+        description: 'متابعة حالة حجزك، إرفاق وصل التحويل البنكي، وتنزيل بطاقة الاستلام الموثقة في Karya.',
         robots: 'noindex, nofollow',
         canonicalUrl: null,
+        structuredDataJsonLd: null,
       };
   }
 }
@@ -293,6 +370,45 @@ export function syncDocumentSeoMetadata(
   if (!doc || !doc.head) return;
 
   doc.title = config.title;
+
+  upsertSingleHeadElement(
+    doc.head,
+    'meta[name="description"]',
+    () => {
+      const meta = doc.createElement('meta');
+      meta.setAttribute('name', 'description');
+      return meta;
+    },
+    (el) => {
+      el.setAttribute('content', config.description);
+    },
+  );
+
+  upsertSingleHeadElement(
+    doc.head,
+    'meta[property="og:title"]',
+    () => {
+      const meta = doc.createElement('meta');
+      meta.setAttribute('property', 'og:title');
+      return meta;
+    },
+    (el) => {
+      el.setAttribute('content', config.title);
+    },
+  );
+
+  upsertSingleHeadElement(
+    doc.head,
+    'meta[property="og:description"]',
+    () => {
+      const meta = doc.createElement('meta');
+      meta.setAttribute('property', 'og:description');
+      return meta;
+    },
+    (el) => {
+      el.setAttribute('content', config.description);
+    },
+  );
 
   upsertSingleHeadElement(
     doc.head,
@@ -336,5 +452,23 @@ export function syncDocumentSeoMetadata(
   } else {
     removeHeadElements(doc.head, 'link[rel="canonical"]');
     removeHeadElements(doc.head, 'meta[property="og:url"]');
+  }
+
+  if (config.structuredDataJsonLd) {
+    upsertSingleHeadElement(
+      doc.head,
+      'script[data-karya-seo="structured-data"]',
+      () => {
+        const script = doc.createElement('script');
+        script.setAttribute('type', 'application/ld+json');
+        script.setAttribute('data-karya-seo', 'structured-data');
+        return script;
+      },
+      (el) => {
+        el.textContent = config.structuredDataJsonLd!;
+      },
+    );
+  } else {
+    removeHeadElements(doc.head, 'script[data-karya-seo="structured-data"]');
   }
 }

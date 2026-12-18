@@ -126,73 +126,75 @@ export const HowItWorksSection: React.FC<HowItWorksSectionProps> = ({
       {/* Clear 3-Part Financial Obligations Breakdown */}
       <div
         aria-label="ملخص الالتزامات المالية للحجز"
-        className="mt-4 rounded-2xl border border-[var(--karya-border)] bg-[var(--karya-surface)] shadow-[0_2px_10px_-6px_rgba(23,59,87,0.06)] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-[var(--karya-border)] overflow-hidden"
+        className="mt-4 rounded-2xl border border-[var(--karya-border)] bg-[var(--karya-surface)] shadow-[0_2px_10px_-6px_rgba(23,59,87,0.06)] overflow-hidden"
       >
-        <div className="p-4 sm:p-5 space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--karya-action)]">
-              <FileCheck2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>عربون تأكيد الحجز</span>
-            </span>
-            <span className="font-mono-tabular text-xs sm:text-sm font-extrabold text-[var(--karya-action)]">
-              {commissionPercent}% <span className="font-normal text-[var(--karya-text-muted)]">(افتراضي)</span>
+        <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-[var(--karya-border)]">
+          <div className="p-4 sm:p-5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--karya-action)]">
+                <FileCheck2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>عربون تأكيد الحجز</span>
+              </span>
+              <span className="font-mono-tabular text-xs sm:text-sm font-extrabold text-[var(--karya-action)]">
+                {commissionPercent}% <span className="font-normal text-[var(--karya-text-muted)]">(افتراضي)</span>
+              </span>
+            </div>
+            <p className="text-xs text-[var(--karya-text)]/90 leading-relaxed">
+              يُؤدّى بالتحويل البنكي عبر المنصة لتأكيد الحجز، وهو جزء من السعر الإجمالي للكراء وليس رسماً إضافياً.
+            </p>
+          </div>
+
+          <div className="p-4 sm:p-5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--karya-primary)]">
+                <KeyRound className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>المبلغ المتبقي</span>
+              </span>
+              <span className="text-xs sm:text-sm font-extrabold text-[var(--karya-primary)]">
+                {agencyPayoutPercent}% (أو حسب الوكالة)
+              </span>
+            </div>
+            <p className="text-xs text-[var(--karya-text)]/90 leading-relaxed">
+              يُؤدّى مباشرة للوكالة عند استلام السيارة بعد المعاينة وتوقيع العقد، ولا تتسلمه Karya.
+            </p>
+          </div>
+
+          <div className="p-4 sm:p-5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--karya-primary)]">
+                <ShieldCheck className="w-4 h-4 shrink-0 text-[var(--karya-accent)]" aria-hidden="true" />
+                <span>الضمانة المالية للسيارة</span>
+              </span>
+              <span className="font-mono-tabular text-xs sm:text-sm font-extrabold text-[var(--karya-primary)]">
+                {allowZeroDeposit ? `0 — ${maxDepositAmount}` : `حتى ${maxDepositAmount}`} درهم
+              </span>
+            </div>
+            <p className="text-xs text-[var(--karya-text)]/90 leading-relaxed">
+              مستقلة عن عربون الحجز وتختلف حسب السيارة والوكالة دون شيك ضمان، ولا تتوفر جميع السيارات بدون ضمانة.
+            </p>
+          </div>
+        </div>
+
+        <div className="border-t border-[var(--karya-border)]/80 bg-[var(--karya-bg)]/55 px-4 py-3 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start sm:items-center gap-2 text-xs sm:text-[13px] text-[var(--karya-text)] leading-relaxed">
+            <Info
+              className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5 sm:mt-0"
+              aria-hidden="true"
+            />
+            <span>
+              عند اعتذار الوكالة أو تعذّر التسليم: يمكنك استرجاع عربون تأكيد الحجز ({commissionPercent}% افتراضياً) كاملاً من «حجوزاتي» أو اعتماد بديل محمي بنفس الشروط المتفق عليها.
             </span>
           </div>
-          <p className="text-xs text-[var(--karya-text)]/90 leading-relaxed">
-            يُؤدّى عبر Karya لتأكيد الحجز (بنسبة 10% افتراضياً أو حسب تخصيص الوكالة)، وهو جزء من السعر الإجمالي للكراء وليس رسماً إضافياً.
-          </p>
-        </div>
 
-        <div className="p-4 sm:p-5 space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--karya-primary)]">
-              <KeyRound className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>المبلغ المتبقي</span>
-            </span>
-            <span className="text-xs sm:text-sm font-extrabold text-[var(--karya-primary)]">
-              مستحق الوكالة
-            </span>
-          </div>
-          <p className="text-xs text-[var(--karya-text)]/90 leading-relaxed">
-            يُؤدّى مباشرة للوكالة عند استلام السيارة بعد المعاينة وتوقيع العقد، ولا تتسلمه Karya.
-          </p>
+          <button
+            type="button"
+            onClick={onScrollToOffers}
+            className="self-start sm:self-auto shrink-0 inline-flex items-center gap-1 text-xs font-extrabold text-[var(--karya-action)] hover:text-[var(--karya-primary)] hover:underline underline-offset-4 py-1 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded"
+          >
+            <span>مراجعة العروض</span>
+            <ArrowUpLeft className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
         </div>
-
-        <div className="p-4 sm:p-5 space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--karya-primary)]">
-              <ShieldCheck className="w-4 h-4 shrink-0 text-[var(--karya-accent)]" aria-hidden="true" />
-              <span>الضمانة المالية للسيارة</span>
-            </span>
-            <span className="font-mono-tabular text-xs sm:text-sm font-extrabold text-[var(--karya-primary)]">
-              {allowZeroDeposit ? `0 — ${maxDepositAmount}` : `حتى ${maxDepositAmount}`} درهم
-            </span>
-          </div>
-          <p className="text-xs text-[var(--karya-text)]/90 leading-relaxed">
-            مستقلة عن عربون الحجز وتختلف حسب السيارة والوكالة دون شيك ضمان، ولا تتوفر جميع السيارات بدون ضمانة.
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-3.5 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-surface)] px-4 py-3 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div className="flex items-start sm:items-center gap-2.5 text-xs sm:text-[13px] text-[var(--karya-text)] leading-relaxed">
-          <Info
-            className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5 sm:mt-0"
-            aria-hidden="true"
-          />
-          <span>
-            عند تعذّر تسليم السيارة أو اعتذار الوكالة، يمكنك طلب استرجاع عربون تأكيد الحجز ({commissionPercent}%) كاملاً من صفحة «حجوزاتي» وفق المسطرة المعتمدة.
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={onScrollToOffers}
-          className="self-start sm:self-auto shrink-0 inline-flex items-center gap-1 text-xs font-extrabold text-[var(--karya-action)] hover:text-[var(--karya-primary)] hover:underline underline-offset-4 py-1 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--karya-action)] rounded"
-        >
-          <span>مراجعة العروض</span>
-          <ArrowUpLeft className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
       </div>
     </section>
   );

@@ -1,5 +1,5 @@
 /**
- * @reference docs/karya-technical-references/09_FRONTEND_AND_EXPERIENCE_ARCHITECTURE.md
+ * @reference docs/karya-technical-references/08_FRONTEND_ARCHITECTURE.md
  * مرجع القالب التجريبي: مستوحى من تفاعلات التحويم والرفع اللطيف للبطاقات (Card Hover & Lift Effects)
  * وشارات الثقة مع الحفاظ الصارم على هوية وألوان Karya الأطلسية والنيلي.
  */

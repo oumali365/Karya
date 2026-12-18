@@ -453,7 +453,9 @@ export function App() {
       <main className="flex-1">
         {route === 'discover' && (
           <CustomerPortal
+            recentBookings={recentBookings}
             onBookingCreated={handleBookingCreated}
+            onOpenMyBookings={() => navigate('bookings')}
             onGoToAgency={() => navigate('agency')}
           />
         )}
@@ -649,7 +651,7 @@ export function App() {
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" />
                 <span>
-                  <strong>عربون الحجز والمبلغ المتبقي:</strong> تؤدي 10% عبر المنصة كعربون لتأكيد الحجز (جزء من الإجمالي)، وتؤدي الـ 90% المتبقية مباشرة للوكالة عند استلام السيارة.
+                  <strong>عربون الحجز والمبلغ المتبقي:</strong> تؤدي 10% (افتراضياً) عبر المنصة بالتحويل البنكي كعربون لتأكيد الحجز (جزء من الإجمالي، مع مهلة ساعتين لإرفاق الوصل)، وتؤدي الـ 90% المتبقية مباشرة للوكالة عند استلام السيارة.
                 </span>
               </li>
               <li className="flex items-start gap-2">

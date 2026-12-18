@@ -2,8 +2,8 @@
 project: Karya
 reference_id: "09"
 document_status: approved_with_reconciliation_notes
-version: 2.2
-last_verified: 2026-12-17
+version: 2.3
+last_verified: 2026-12-18
 source_of_truth: actual_code_and_verified_runtime_evidence
 runtime_status: UNVERIFIED
 ---
@@ -24,7 +24,7 @@ runtime_status: UNVERIFIED
 | **وسوم noindex** | فرض ترويسة `X-Robots-Tag: noindex, nofollow` على المسارات الخاصة وبوابات الإدارة والوكالات. | `SOURCE VERIFIED` |
 | **وسم Canonical** | تفعيل الرابط الأساسي للصفحة الرئيسية فقط عند تطابق أصل الإنتاج المعتمد. | `SOURCE VERIFIED` |
 | **خريطة الموقع (Sitemap)** | غير مفعّلة حالياً؛ مسار `/sitemap.xml` يعيد `404` مع `noindex`. | `MISSING` / `PLANNED` |
-| **البيانات المنظمة (JSON-LD)** | غير مدمجة في مسارات الصفحات. | `PLANNED` |
+| **البيانات المنظمة (JSON-LD)** | بث مخطط `AutoRental` و`FAQPage` على المسار `/` غير التتبّعي فقط مع تحديث `meta[name="description"]` و`og:description` ديناميكياً وحذفها من المسارات الخاصة و`?track=`. | `SOURCE VERIFIED` |
 | **Google Search Console** | ملفات التحقق غير مدمجة بالكود وتُدار خارجياً عبر سجلات DNS TXT. | `UNVERIFIED` |
 
 ---
@@ -97,6 +97,7 @@ runtime_status: UNVERIFIED
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| `2.3` | `2026-12-18` | تفعيل البيانات المنظمة `JSON-LD` (`AutoRental` و`FAQPage`) وتحديث `meta[name="description"]` على `/` فقط في `seoMetadata.ts`. |
 | `2.2` | `2026-12-17` | توحيد حقول `frontmatter` وتحويل خطوات `Google Search Console` إلى جدول مختصر. |
 | `2.1` | `2026-12-16` | جدولة ضوابط Canonical، تنظيم إعدادات استضافة Vercel في جدول تفصيلي، وتفكيك فقرات النطاق. |
 | `2.0` | `2026-12-16` | إعادة ترقيم المرجع ومواءمة الروابط المرجعية. |

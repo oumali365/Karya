@@ -4,6 +4,8 @@ import {
   DEFAULT_PLATFORM_SETTINGS,
 } from './bookingPolicy';
 
+export type CarSortMode = 'recommended' | 'price_asc' | 'deposit_asc';
+
 export interface AgencyGroup {
   groupKey: string;
   agencyId: string;
@@ -22,6 +24,8 @@ export interface AgencyGroup {
   availableNowCount: number;
   hasZeroDepositCar: boolean;
   minDailyPrice: number;
+  minDepositAmount: number;
+  agencyAdditionalTerms?: string | null;
 }
 
 export interface CarFilterCriteria {
@@ -29,6 +33,8 @@ export interface CarFilterCriteria {
   transmissionFilter?: 'all' | TransmissionType;
   maxDailyPrice?: number | null;
   zeroDepositOnly?: boolean;
+  availableNowOnly?: boolean;
+  sortMode?: CarSortMode;
   settings?: PlatformSettings;
 }
 
@@ -47,7 +53,7 @@ export function formatCarsCountAr(count: number): string {
 }
 
 /**
- * Applies active filters (brand, transmission, maxDailyPrice, zeroDepositOnly) BEFORE grouping
+ * Applies active filters (brand, transmission, maxDailyPrice, zeroDepositOnly, availableNowOnly) BEFORE grouping
  * so agency counts reflect strictly matching offers and non-matching agencies are excluded.
  */
 export function filterCarOffers(
@@ -57,6 +63,8 @@ export function filterCarOffers(
     transmissionFilter = 'all',
     maxDailyPrice = null,
     zeroDepositOnly = false,
+    availableNowOnly = false,
+    sortMode = 'recommended',
     settings = DEFAULT_PLATFORM_SETTINGS,
   }: CarFilterCriteria,
 ): CarOffer[] {
@@ -64,6 +72,7 @@ export function filterCarOffers(
 
   const matched = cars.filter((car) => {
     if (car.agency_restriction_level === 'suspended') return false;
+    if (availableNowOnly && car.is_booked) return false;
 
     const brandOk =
       cleanBrand === 'all' ||
@@ -100,6 +109,18 @@ export function filterCarOffers(
     const bBooked = b.is_booked ? 1 : 0;
     if (aBooked !== bBooked) return aBooked - bBooked;
 
+    if (sortMode === 'price_asc') {
+      if (a.daily_price !== b.daily_price) return a.daily_price - b.daily_price;
+      return Number(a.deposit_amount ?? 0) - Number(b.deposit_amount ?? 0);
+    }
+
+    if (sortMode === 'deposit_asc') {
+      const aDep = Number(a.deposit_amount ?? 0);
+      const bDep = Number(b.deposit_amount ?? 0);
+      if (aDep !== bDep) return aDep - bDep;
+      if (a.daily_price !== b.daily_price) return a.daily_price - b.daily_price;
+    }
+
     const scoreA = computeCarSearchScore(a, avgPrice, settings);
     const scoreB = computeCarSearchScore(b, avgPrice, settings);
     if (Math.abs(scoreB - scoreA) > 0.5) return scoreB - scoreA;
@@ -110,11 +131,12 @@ export function filterCarOffers(
 }
 
 /**
- * Groups already-filtered cars strictly by agency and applies fair, trust-weighted sorting:
- * real availability, compliance/trust score, verified/trusted status, competitive pricing,
- * and admin boost/restriction adjustments.
+ * Groups already-filtered cars strictly by agency and applies fair, trust-weighted or user-selected sorting.
  */
-export function groupCarsByAgency(filteredCars: CarOffer[]): AgencyGroup[] {
+export function groupCarsByAgency(
+  filteredCars: CarOffer[],
+  sortMode: CarSortMode = 'recommended',
+): AgencyGroup[] {
   const buckets = new Map<string, AgencyGroup>();
 
   for (const car of filteredCars) {
@@ -130,6 +152,8 @@ export function groupCarsByAgency(filteredCars: CarOffer[]): AgencyGroup[] {
     const carRestriction = car.agency_restriction_level ?? 'none';
     const carRatingCount = Number(car.agency_rating_count ?? 0);
     const carRatingAvg = Number(car.agency_rating ?? 0);
+    const carDeposit = Number(car.deposit_amount ?? 0);
+    const carAdditionalTerms = car.agency_additional_terms?.trim() || null;
 
     let existing = buckets.get(groupKey);
     if (!existing) {
@@ -151,6 +175,8 @@ export function groupCarsByAgency(filteredCars: CarOffer[]): AgencyGroup[] {
         availableNowCount: 0,
         hasZeroDepositCar: false,
         minDailyPrice: car.daily_price,
+        minDepositAmount: carDeposit,
+        agencyAdditionalTerms: carAdditionalTerms,
       };
       buckets.set(groupKey, existing);
     }
@@ -160,11 +186,17 @@ export function groupCarsByAgency(filteredCars: CarOffer[]): AgencyGroup[] {
     if (!car.is_booked) {
       existing.availableNowCount += 1;
     }
-    if (Number(car.deposit_amount ?? 0) === 0) {
+    if (carDeposit === 0) {
       existing.hasZeroDepositCar = true;
     }
     if (car.daily_price < existing.minDailyPrice) {
       existing.minDailyPrice = car.daily_price;
+    }
+    if (carDeposit < existing.minDepositAmount) {
+      existing.minDepositAmount = carDeposit;
+    }
+    if (!existing.agencyAdditionalTerms && carAdditionalTerms) {
+      existing.agencyAdditionalTerms = carAdditionalTerms;
     }
     if (carVerified) {
       existing.isVerified = true;
@@ -191,10 +223,21 @@ export function groupCarsByAgency(filteredCars: CarOffer[]): AgencyGroup[] {
       const aBooked = a.is_booked ? 1 : 0;
       const bBooked = b.is_booked ? 1 : 0;
       if (aBooked !== bBooked) return aBooked - bBooked;
-      const aZero = Number(a.deposit_amount ?? 0) === 0 ? 0 : 1;
-      const bZero = Number(b.deposit_amount ?? 0) === 0 ? 0 : 1;
-      if (aZero !== bZero && a.daily_price === b.daily_price) return aZero - bZero;
-      if (a.daily_price !== b.daily_price) return a.daily_price - b.daily_price;
+
+      const aDep = Number(a.deposit_amount ?? 0);
+      const bDep = Number(b.deposit_amount ?? 0);
+      if (sortMode === 'deposit_asc') {
+        if (aDep !== bDep) return aDep - bDep;
+        if (a.daily_price !== b.daily_price) return a.daily_price - b.daily_price;
+      } else if (sortMode === 'price_asc') {
+        if (a.daily_price !== b.daily_price) return a.daily_price - b.daily_price;
+        if (aDep !== bDep) return aDep - bDep;
+      } else {
+        const aZero = aDep === 0 ? 0 : 1;
+        const bZero = bDep === 0 ? 0 : 1;
+        if (aZero !== bZero && a.daily_price === b.daily_price) return aZero - bZero;
+        if (a.daily_price !== b.daily_price) return a.daily_price - b.daily_price;
+      }
       return `${a.brand} ${a.model}`.localeCompare(`${b.brand} ${b.model}`, 'en');
     });
   }
@@ -208,6 +251,16 @@ export function groupCarsByAgency(filteredCars: CarOffer[]): AgencyGroup[] {
     const aRestricted = a.restrictionLevel === 'restricted' ? 1 : 0;
     const bRestricted = b.restrictionLevel === 'restricted' ? 1 : 0;
     if (aRestricted !== bRestricted) return aRestricted - bRestricted;
+
+    if (sortMode === 'price_asc') {
+      if (a.minDailyPrice !== b.minDailyPrice) return a.minDailyPrice - b.minDailyPrice;
+      if (a.minDepositAmount !== b.minDepositAmount) return a.minDepositAmount - b.minDepositAmount;
+    }
+
+    if (sortMode === 'deposit_asc') {
+      if (a.minDepositAmount !== b.minDepositAmount) return a.minDepositAmount - b.minDepositAmount;
+      if (a.minDailyPrice !== b.minDailyPrice) return a.minDailyPrice - b.minDailyPrice;
+    }
 
     // Reward trusted/compliant/boosted agencies
     const aComposite =

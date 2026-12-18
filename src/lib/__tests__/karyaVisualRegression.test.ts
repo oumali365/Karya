@@ -226,4 +226,33 @@ describe('Karya Visual Identity & Regression Verification (Phase 07.4)', () => {
     expect(trustSafety).toContain('اختيار سيارة بشروط واضحة');
     expect(partnerSection.match(/href="\/agency"/g)?.length).toBe(1);
   });
+
+  it('11. Enforces Batch 2 structural deduplication, unified agency trust badge, and protected reassignment clarity', () => {
+    const citySelector = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/CitySelector.tsx'),
+      'utf-8',
+    );
+    const agencyGroupList = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/AgencyGroupList.tsx'),
+      'utf-8',
+    );
+    const trustSafety = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/TrustSafetySection.tsx'),
+      'utf-8',
+    );
+
+    // CitySelector uses compact switcher without repetitive per-card subtitle
+    expect(citySelector).not.toContain('استلام في المدينة');
+
+    // AgencyGroupList unifies verified+trusted into single 'التزام وتأكيد موثوق' badge
+    expect(agencyGroupList).toContain('التزام وتأكيد موثوق');
+    expect(agencyGroupList).not.toContain('موثوقية عالية');
+
+    // TrustSafetySection drops redundant aside summary table and highlights protected reassignment
+    expect(trustSafety).not.toContain('ثوابت الحماية في المنصة');
+    expect(trustSafety).toContain('البديل المحمي');
+
+    // CustomerPortal surfaces protected reassignment in FAQs
+    expect(customerPortal).toContain('تحويل محمي');
+  });
 });

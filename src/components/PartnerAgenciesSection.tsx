@@ -33,9 +33,9 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
   const capabilities = [
     {
       number: '01',
-      title: 'تسجيل برقم الهاتف وإدارة الأسطول',
+      title: 'إدارة مرنة لأسطولك وشروطك الإضافية',
       description:
-        'أنشئ حساب وكالتك برقم الهاتف والرمز السري فقط مع تحديد اختياري للموقع الجغرافي، وأضف سياراتك في خطوتين من الكتالوج المركزي مع تعديل الإتاحة في أي وقت.',
+        'سجّل برقم الهاتف والرمز السري فقط، أضف سياراتك في خطوتين من الكتالوج المركزي، وتحكم في الإتاحة والشروط الخاصة بوكالتك في أي وقت.',
       icon: CarFront,
     },
     {
@@ -43,7 +43,7 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
       title: 'حرية التسعير والضمانة ومؤشر السوق',
       description: (
         <>
-          حدّد السعر اليومي بحرية مع تنبيهات ذكية تقارنه بمتوسط العروض المشابهة، واختر مستوى الضمانة المالية (
+          حدّد الأسعار اليومية بحرية مع تنبيهات فورية تقارن عروضك بمتوسط السوق، واضبط الضمانة المالية (
           {allowZeroDeposit ? (
             <>
               <span className="font-mono-tabular">0</span> إلى{' '}
@@ -51,29 +51,28 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
           ) : (
             'حتى '
           )}
-          <span className="font-mono-tabular">{maxDepositAmount}</span> درهم دون شيك ضمان) مع إبراز خيار «بدون ضمانة مالية» تلقائياً.
+          <span className="font-mono-tabular">{maxDepositAmount}</span> درهم دون شيك) مع إبراز عروض «بدون ضمانة».
         </>
       ),
       icon: SlidersHorizontal,
     },
     {
       number: '03',
-      title: 'إدارة الطلبات ومحاضر التسليم والإرجاع',
+      title: 'حجوزات مؤكدة ومحاضر رقمية تحميك',
       description:
-        'أكّد توفر السيارة أو اعتذر قبل اعتماد الحجز، مع حجب بيانات الزبون إلى حين التحقق من الدفع، وتوثيق محاضر التسليم والإرجاع الرقمية لقراءة العداد والوقود والحالة.',
+        'تؤكد جاهزية السيارة قبل اعتماد الحجز، مع التحقق من وصل العربون وتذكرة QR ومحاضر التسليم والإرجاع الرقمية لحفظ حق وكالتك وتجنب النزاعات.',
       icon: ClipboardCheck,
     },
     {
       number: '04',
       title: (
         <>
-          مستحقات <span className="font-mono-tabular">{agencyPayoutPercent}%</span> وتقييمات موثوقة
+          تحصيل فوري لمستحقاتك (<span className="font-mono-tabular">{agencyPayoutPercent}%</span>)
         </>
       ),
       description: (
         <>
-          استلم وتابع مستحقات وكالتك البالغة{' '}
-          <span className="font-mono-tabular">{agencyPayoutPercent}%</span> مباشرة من الزبون عند التسليم، وعزّز رصيد الثقة وشارة «وكالة موثوقة» عبر تقييمات الحجوزات المكتملة مع إدارة الإعدادات والرمز السري.
+          تستلم مستحقات الوكالة (<span className="font-mono-tabular">{agencyPayoutPercent}%</span> افتراضياً أو حسب الاتفاق) مباشرة من الزبون عند التسليم دون انتظار تسويات، مع تعزيز ترتيبك وشارة «التزام وتأكيد موثوق».
         </>
       ),
       icon: Award,
@@ -96,10 +95,10 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
             id="partner-agencies-heading"
             className="text-xl sm:text-2xl lg:text-[28px] font-extrabold text-[var(--karya-primary)] leading-tight [text-wrap:balance]"
           >
-            هل تملك وكالة لكراء السيارات؟ أدر أسطولك وحجوزاتك من لوحة واحدة
+            هل تملك وكالة لكراء السيارات؟ نمّ حجوزاتك بإدارة كاملة وبدون تعقيد
           </h2>
           <p className="text-xs sm:text-sm lg:text-[15px] text-[var(--karya-text-muted)] max-w-2xl leading-relaxed">
-            مسار مخصّص لشركاء التأجير لإدارة الأسطول واستقبال طلبات الحجز الموثّقة في مدن المغرب ضمن قواعد واضحة تحفظ حقوق الوكالة والزبون.
+            استقبل طلبات حجز مؤكدة الدفع مع حماية من الحجز المزدوج وتحكّم كامل في الأسعار، الضمانة، ومحاضر التسليم الرقمية.
           </p>
         </div>
 
@@ -152,7 +151,7 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
           })}
         </div>
 
-        {/* Partnership Rules & Registration Conversion Card (5 cols) */}
+        {/* Partner Value & Operating Framework Card (5 cols) */}
         <aside className="lg:col-span-5 bg-[var(--karya-surface)] rounded-2xl border border-[var(--karya-border)] p-5 sm:p-6 flex flex-col justify-between gap-6 shadow-[0_8px_24px_-12px_rgba(23,59,87,0.14)]">
           <div className="space-y-4">
             <div className="flex items-center gap-3">
@@ -164,31 +163,25 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
               </span>
               <div>
                 <h3 className="text-base sm:text-lg font-extrabold text-[var(--karya-primary)] leading-snug">
-                  شروط وتوزيع الشراكة المعتمد
+                  مزايا وقواعد الشراكة المعتمد
                 </h3>
                 <p className="text-xs text-[var(--karya-text-muted)] mt-0.5">
-                  قواعد واضحة تُعتمد عند تسجيل الوكالة
+                  شراكة شفافة تعطي الأولوية لحق الوكالة وجاهزية الأسطول
                 </p>
               </div>
             </div>
 
             <dl className="divide-y divide-[var(--karya-border)] border-y border-[var(--karya-border)] text-xs sm:text-[13px]">
               <div className="py-3 flex items-center justify-between gap-3">
-                <dt className="text-[var(--karya-text-muted)]">طريقة التسجيل</dt>
-                <dd className="font-bold text-[var(--karya-primary)] text-left">
-                  رقم الهاتف والرمز السري (دون بريد أو حساب بنكي)
-                </dd>
-              </div>
-              <div className="py-3 flex items-center justify-between gap-3">
                 <dt className="text-[var(--karya-text-muted)]">مستحقات الوكالة</dt>
                 <dd className="font-extrabold text-[var(--karya-primary)] text-left">
-                  <span className="font-mono-tabular">{agencyPayoutPercent}%</span> المتبقية مباشرة عند التسليم
+                  <span className="font-mono-tabular">{agencyPayoutPercent}%</span> (افتراضياً) مباشرة عند التسليم
                 </dd>
               </div>
               <div className="py-3 flex items-center justify-between gap-3">
                 <dt className="text-[var(--karya-text-muted)]">عربون تأكيد الحجز</dt>
                 <dd className="font-extrabold text-[var(--karya-action)] text-left">
-                  <span className="font-mono-tabular">{commissionPercent}%</span> يؤديها الزبون عبر المنصة لتأكيد الحجز
+                  <span className="font-mono-tabular">{commissionPercent}%</span> عبر المنصة لتثبيت الجدية
                 </dd>
               </div>
               <div className="py-3 flex items-center justify-between gap-3">
@@ -201,13 +194,13 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
                   ) : (
                     'حتى '
                   )}
-                  <span className="font-mono-tabular">{maxDepositAmount}</span> درهم حسب السيارة · بدون شيك
+                  <span className="font-mono-tabular">{maxDepositAmount}</span> درهم حسب اختيارك · بدون شيك
                 </dd>
               </div>
               <div className="py-3 flex items-center justify-between gap-3">
-                <dt className="text-[var(--karya-text-muted)]">معايير الكراء والاعتماد</dt>
+                <dt className="text-[var(--karya-text-muted)]">حماية التشغيل والنزاعات</dt>
                 <dd className="font-bold text-[var(--karya-primary)] text-left">
-                  توثيق إداري · <span className="font-mono-tabular">3</span> أيام+ · رخصة {minLicenseLabel}+
+                  تذكرة QR · محاضر رقمية · رخصة {minLicenseLabel}+
                 </dd>
               </div>
             </dl>
@@ -215,7 +208,7 @@ export const PartnerAgenciesSection: React.FC<PartnerAgenciesSectionProps> = ({
 
           <div className="space-y-2.5">
             <p className="text-xs text-[var(--karya-text-muted)] leading-relaxed">
-              تنتقل مباشرة إلى بوابة الوكالات لتسجيل وكالتك أو تسجيل الدخول ومتابعة أسطولك وطلبات الحجز.
+              انضم إلى شبكة الوكالات الموثّقة في دقائق برقم الهاتف، وابدأ باستقبال حجوزات جاهزة ومضمونة.
             </p>
             <a
               href="/agency"

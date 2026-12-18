@@ -6,6 +6,7 @@ import {
   MapPin,
   ShieldCheck,
   Star,
+  FileText,
 } from 'lucide-react';
 import { AgencyLogoBadge } from './AgencyLogoBadge';
 import { getCityLabelAr } from '../lib/supabase';
@@ -108,7 +109,12 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
                       {group.agencyName}
                     </h3>
 
-                    {group.isVerified && (
+                    {group.isTrustedBadge ? (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-2 py-0.5 text-[11px] font-bold shrink-0">
+                        <Award className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                        <span>التزام وتأكيد موثوق</span>
+                      </span>
+                    ) : group.isVerified ? (
                       <span className="inline-flex items-center gap-1 rounded-md bg-[var(--karya-action-soft)]/80 border border-[var(--karya-action)]/20 text-[var(--karya-primary)] px-2 py-0.5 text-[11px] font-bold shrink-0">
                         <BadgeCheck
                           className="w-3.5 h-3.5 text-[var(--karya-action)] shrink-0"
@@ -116,14 +122,7 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
                         />
                         <span>وكالة موثقة</span>
                       </span>
-                    )}
-
-                    {group.isTrustedBadge && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-2 py-0.5 text-[11px] font-bold shrink-0">
-                        <Award className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-                        <span>موثوقية عالية</span>
-                      </span>
-                    )}
+                    ) : null}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--karya-text-muted)]">
@@ -159,6 +158,13 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
                         {group.availableNowCount > 0
                           ? `· ${group.availableNowCount} متاحة الآن`
                           : '· محجوزة في هذا التاريخ'}
+                      </span>
+                    )}
+
+                    {group.agencyAdditionalTerms && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--karya-primary)]">
+                        <FileText className="w-3.5 h-3.5 text-[var(--karya-action)] shrink-0" aria-hidden="true" />
+                        <span>شروط إضافية للوكالة</span>
                       </span>
                     )}
                   </div>
@@ -197,7 +203,16 @@ export const AgencyGroupList: React.FC<AgencyGroupListProps> = ({
               }`}
             >
               <div className="overflow-hidden">
-                <div className="p-3.5 sm:p-5 border-t border-[var(--karya-border)]/80 bg-[var(--karya-surface-muted)]/70">
+                <div className="p-3.5 sm:p-5 border-t border-[var(--karya-border)]/80 bg-[var(--karya-surface-muted)]/70 space-y-3.5">
+                  {group.agencyAdditionalTerms && (
+                    <p className="flex items-start gap-2 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-surface)] px-3.5 py-2.5 text-xs text-[var(--karya-text)] leading-relaxed">
+                      <FileText className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        <strong className="font-extrabold text-[var(--karya-primary)]">شروط إضافية للوكالة: </strong>
+                        {group.agencyAdditionalTerms}
+                      </span>
+                    </p>
+                  )}
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
                     {group.cars.map((car) => (
                       <CarOfferCard

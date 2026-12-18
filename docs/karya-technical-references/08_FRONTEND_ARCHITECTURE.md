@@ -2,7 +2,7 @@
 project: Karya
 reference_id: "08"
 document_status: approved_with_reconciliation_notes
-version: 5.3
+version: 5.4
 last_verified: 2026-12-18
 source_of_truth: actual_code
 runtime_status: PARTIAL
@@ -22,7 +22,7 @@ runtime_status: PARTIAL
 
 | المسار (`Path`) | المكوّن الأساسي | نمط التحميل | الدور الوظيفي |
 |---|---|:---:|---|
-| `/` | `CustomerPortal` | مباشر (`Eager`) | استكشاف الأسطول، الفلترة حسب المدينة والتاريخ، وبدء الحجز. |
+| `/` | `CustomerPortal` | مباشر (`Eager`) | استكشاف الأسطول، الفلترة والترتيب (`الموصى به`/`الأقل سعراً`/`الأقل ضمانة`)، شريط العميل العائد، وبدء الحجز. |
 | `/my-bookings` و`/track` | `MyBookingsView` | مباشر (`Eager`) | استرجاع ومتابعة حالة الحجوزات، رفع الوصولات، وعرض القسائم. |
 | `/agency` | `AgencyPortal` | ديناميكي (`Lazy`) | بوابة الوكالة الشريكة لإدارة الأسطول، الحجوزات، والتحقق من القسائم. |
 | `/admin-portal` | `AdminConsole` | ديناميكي (`Lazy`) | لوحة تحكم المشرف للمراجعة المالية، توثيق الوكالات، والتدقيق. |
@@ -37,9 +37,9 @@ runtime_status: PARTIAL
 |---|---|---|
 | **البوابات الرئيسية** | `CustomerPortal`، `MyBookingsView`، `AgencyPortal`، `AdminConsole`، `AdminPinModal` | بوابات التفاعل الأساسية للعميل والوكالة والمشرف الإداري. |
 | **الإدارة والعمليات** | `AdminPlatformBanksManager`، `BankLogo` | إدارة حسابات المنصة البنكية وعرض شعارات البنوك المعتمدة. |
-| **العرض والكتالوج** | `AgencyGroupList`، `AgencyLogoBadge`، `CarOfferCard`، `CarImage`، `CitySelector` | بطاقات السيارات، صور الأسطول، شعارات الوكالات، واختيار المدن. |
+| **العرض والكتالوج** | `AgencyGroupList`، `AgencyLogoBadge`، `CarOfferCard`، `CarImage`، `CitySelector` | بطاقات السيارات، صور الأسطول، شارة `التزام وتأكيد موثوق` الموحدة، تلميح `additional_terms`، واختيار المدن السريع. |
 | **الحجز والتوثيق** | `BookingModal`، `BankTransferCheckout`، `BookingVoucherModal`، `MoroccanContractModal` | تدفق الحجز، تفاصيل التحويل، القسيمة الرقمية الموثقة برمز QR، وعقد الكراء الموحد. |
-| **المحتوى والدعم** | `FaqSection`، `FloatingWhatsAppButton`، `Footer`، `HowItWorksSection`، `PartnerAgenciesSection`، `TrustSafetySection` | الأقسام التعريفية، الثقة والأمان، شروط الخدمة، وزر الواتساب السريع. |
+| **المحتوى والدعم** | `FaqSection`، `FloatingWhatsAppButton`، `Footer`، `HowItWorksSection`، `PartnerAgenciesSection`، `TrustSafetySection` | الأقسام التعريفية، الثقة والأمان ووعد البديل المحمي، خطاب الشركاء، الأسئلة الـ 5 المركّزة، وزر الواتساب السريع. |
 
 ---
 
@@ -86,7 +86,7 @@ runtime_status: PARTIAL
 |---|---|---|
 | **الوصولية (`Accessibility`)** | `useModalAccessibility` + سمات `aria-*` | دعم كامل للوحة المفاتيح، إدارة التركيز في النوافذ المنبثقة، ونصوص بديلة لصور الأسطول. |
 | **المزامنة اللحظية (`Realtime`)** | `useKaryaRealtimeSync` | الاستماع لحدث `booking_updated` وإعادة الجلب المؤكد عند التنبيه دون إجهاد الخادم. |
-| **SEO داخل التطبيق** | `seoMetadata.ts` | تحديث العنوان والوصف ديناميكياً عند كل تنقل مع حجب الفهرسة عن المسارات الخاصة. |
+| **SEO داخل التطبيق** | `seoMetadata.ts` | تحديث العنوان والوصف (`meta[name="description"]` و`og:description`) ديناميكياً عند كل تنقل، وبث بيانات `JSON-LD` (`AutoRental` + `FAQPage`) في المسار `/` فقط مع إزالتها عن المسارات الخاصة و`?track=`. |
 
 ---
 
@@ -105,6 +105,7 @@ runtime_status: PARTIAL
 
 | الإصدار | التاريخ | التغيير |
 |---|---|---|
+| `5.4` | `2026-12-18` | تنفيذ دفعات تحسين الصفحة الرئيسية الثلاث: تقليص الـ Hero، إظهار مهلة الوصل ونطاق `3–90` يوماً وشريط العميل العائد، فلتر `المتاحة الآن فقط`، فرز النتائج، تلميح `additional_terms`، توحيد شارة الثقة، تقليص الأسئلة إلى 5، وبث `JSON-LD` في `/` فقط. |
 | `5.3` | `2026-12-18` | مزامنة إشعار الطمأنة في `BankTransferCheckout` وضوابط تجربة الوكالة والإدارة المضافة في الدفعتين السلوكيتين السابقتين للإطلاق. |
 | `5.2` | `2026-12-17` | تحويل القسمين `5` و`6` (الوثائق المطبوعة وضوابط الجودة) إلى جداول مختصرة متوافقة مع بقية المراجع. |
 | `5.1` | `2026-12-16` | إزالة أي ذكر للمكون الملغى، ضبط جرد المكونات على 22 مكوناً، إضافة جداول نظام الألوان، تدفق الحجز، ومصفوفة المسارات. |
