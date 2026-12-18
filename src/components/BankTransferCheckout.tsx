@@ -513,9 +513,16 @@ export const BankTransferCheckout: React.FC<BankTransferCheckoutProps> = ({
         )}
       </div>
 
-      <div className="flex items-center justify-center gap-1.5 text-[11px] text-[var(--karya-text-muted)] text-center pt-1">
-        <ShieldCheck className="w-3.5 h-3.5 text-[var(--karya-action)] shrink-0" />
-        <span>استرجاع مبلغ تأكيد الحجز متاح إذا تعذّر تسليم السيارة</span>
+      <div className="rounded-xl border border-[var(--karya-action)]/20 bg-[var(--karya-action-soft)]/50 px-3.5 py-2.5 flex items-start gap-2 text-[11px] sm:text-xs text-[var(--karya-primary)] leading-relaxed">
+        <ShieldCheck className="w-4 h-4 text-[var(--karya-action)] shrink-0 mt-0.5" aria-hidden="true" />
+        <div className="space-y-0.5">
+          <p className="font-bold">
+            بعد رفع الوصل تتحقق الإدارة والوكالة من جاهزية السيارة؛ وفي حال تعذّر التوفر لأي طارئ نضمن نقلك لسيارة مماثلة بموافقتك أو استرداد العربون كاملاً.
+          </p>
+          <p className="text-[11px] text-[var(--karya-text-muted)]">
+            استرجاع مبلغ تأكيد الحجز متاح إذا تعذّر تسليم السيارة
+          </p>
+        </div>
       </div>
     </div>
   );

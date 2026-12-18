@@ -133,6 +133,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
   const [reassignBookingId, setReassignBookingId] = useState<string | null>(null);
   const [reassignTargetCarId, setReassignTargetCarId] = useState<string>('');
+  const [reassignConfirmed, setReassignConfirmed] = useState(false);
   const [reassigning, setReassigning] = useState(false);
   const [reassignFeedback, setReassignFeedback] = useState<string | null>(null);
   const [resetAgencyId, setResetAgencyId] = useState<string | null>(null);
@@ -734,7 +735,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
 
   const handleReassignBooking = async (e: React.FormEvent, bookingId: string) => {
     e.preventDefault();
-    if (!reassignTargetCarId) return;
+    if (!reassignTargetCarId || !reassignConfirmed) return;
 
     setReassigning(true);
     setErrorMsg(null);
@@ -751,6 +752,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
       setReassignFeedback('تم تحويل الطلب إلى الوكالة البديلة بنجاح. يمكنك الآن إشعار الوكالة الجديدة عبر واتساب.');
       setReassignBookingId(null);
       setReassignTargetCarId('');
+      setReassignConfirmed(false);
       await loadAdminData(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر تحويل الطلب للوكالة البديلة.');
@@ -1509,6 +1511,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                   .map((b) => {
                   const statusMeta = getBookingStatusMeta(b.status);
                   const waUrl = buildAgencyWhatsAppUrl(b);
+                  const origDailyPrice = Number(b.daily_price ?? 0);
+                  const origDeposit = Number(b.deposit_amount ?? 0);
+                  const isCompatibleCandidate = (c: AdminReassignCarOption) =>
+                    Number(c.daily_price ?? 0) === origDailyPrice &&
+                    Number(c.deposit_amount ?? 0) <= origDeposit;
+
                   const candidateCars = availableCars
                     .filter((c) => c.agency_id !== b.agency_id)
                     .sort((a, c2) => {
@@ -1517,8 +1525,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                       const sameCityB =
                         b.car_city && c2.city.toLowerCase() === b.car_city.toLowerCase() ? 0 : 1;
                       if (sameCityA !== sameCityB) return sameCityA - sameCityB;
+
+                      const compatA = isCompatibleCandidate(a) ? 0 : 1;
+                      const compatB = isCompatibleCandidate(c2) ? 0 : 1;
+                      if (compatA !== compatB) return compatA - compatB;
+
+                      const diffA = Math.abs(Number(a.daily_price ?? 0) - origDailyPrice);
+                      const diffB = Math.abs(Number(c2.daily_price ?? 0) - origDailyPrice);
+                      if (diffA !== diffB) return diffA - diffB;
                       return a.daily_price - c2.daily_price;
                     });
+                  const selectedCandidate =
+                    candidateCars.find((c) => c.car_id === reassignTargetCarId) ||
+                    candidateCars[0] ||
+                    null;
                   const canReassign =
                     b.status === 'payment_uploaded' ||
                     b.status === 'payment_verified' ||
@@ -1769,6 +1789,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                             <button
                               type="button"
                               onClick={() => {
+                                setReassignConfirmed(false);
                                 if (reassignBookingId === b.id) {
                                   setReassignBookingId(null);
                                   setReassignTargetCarId('');
@@ -1805,7 +1826,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                       {reassignBookingId === b.id && (
                         <form
                           onSubmit={(e) => handleReassignBooking(e, b.id)}
-                          className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-action-soft)] p-3.5 space-y-2.5"
+                          className="rounded-xl border border-[var(--karya-border)] bg-[var(--karya-action-soft)] p-3.5 space-y-3"
                         >
                           <div className="text-xs font-bold text-[var(--karya-primary)]">
                             تحويل الطلب {b.booking_code} إلى وكالة بديلة موثقة ({getCityLabelAr(b.car_city || '')})
@@ -1815,12 +1836,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                               لا توجد حالياً سيارات متاحة لدى وكالات أخرى موثقة لإتمام التحويل.
                             </div>
                           ) : (
-                            <div className="flex flex-col sm:flex-row gap-2">
+                            <div className="space-y-3">
                               <select
                                 required
+                                aria-label="اختر السيارة والوكالة البديلة"
                                 value={reassignTargetCarId}
-                                onChange={(e) => setReassignTargetCarId(e.target.value)}
-                                className="flex-1 min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] px-3 py-2 text-xs font-semibold text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
+                                onChange={(e) => {
+                                  setReassignTargetCarId(e.target.value);
+                                  setReassignConfirmed(false);
+                                }}
+                                className="w-full min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] px-3 py-2 text-xs font-semibold text-[var(--karya-text)] focus:border-[var(--karya-action)] focus:outline-none"
                               >
                                 {candidateCars.some(
                                   (c) =>
@@ -1834,11 +1859,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                                           b.car_city &&
                                           c.city.toLowerCase() === b.car_city.toLowerCase(),
                                       )
-                                      .map((c) => (
-                                        <option key={c.car_id} value={c.car_id}>
-                                          {c.agency_name} — {c.brand} {c.model} ({c.daily_price} DH/يوم) · {c.agency_phone}
-                                        </option>
-                                      ))}
+                                      .map((c) => {
+                                        const cDeposit = Number(c.deposit_amount ?? 0);
+                                        const matchLabel = isCompatibleCandidate(c)
+                                          ? 'مطابقة'
+                                          : 'فارق شروط';
+                                        return (
+                                          <option key={c.car_id} value={c.car_id}>
+                                            [{matchLabel}] {c.agency_name} — {c.brand} {c.model} ({c.daily_price} DH/يوم · ضمانة {cDeposit} DH) · {c.agency_phone}
+                                          </option>
+                                        );
+                                      })}
                                   </optgroup>
                                 )}
                                 {candidateCars.some(
@@ -1853,32 +1884,119 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onUnauthorized, onLo
                                           !b.car_city ||
                                           c.city.toLowerCase() !== b.car_city.toLowerCase(),
                                       )
-                                      .map((c) => (
-                                        <option key={c.car_id} value={c.car_id}>
-                                          {c.agency_name} ({getCityLabelAr(c.city)}) — {c.brand} {c.model} ({c.daily_price} DH/يوم) · {c.agency_phone}
-                                        </option>
-                                      ))}
+                                      .map((c) => {
+                                        const cDeposit = Number(c.deposit_amount ?? 0);
+                                        const matchLabel = isCompatibleCandidate(c)
+                                          ? 'مطابقة'
+                                          : 'فارق شروط';
+                                        return (
+                                          <option key={c.car_id} value={c.car_id}>
+                                            [{matchLabel}] {c.agency_name} ({getCityLabelAr(c.city)}) — {c.brand} {c.model} ({c.daily_price} DH/يوم · ضمانة {cDeposit} DH) · {c.agency_phone}
+                                          </option>
+                                        );
+                                      })}
                                   </optgroup>
                                 )}
                               </select>
-                              <button
-                                type="submit"
-                                disabled={reassigning}
-                                className="min-h-[40px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-4 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5"
-                              >
-                                {reassigning && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                                <span>تأكيد التحويل الآن</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReassignBookingId(null);
-                                  setReassignTargetCarId('');
-                                }}
-                                className="min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] px-3 py-2 text-xs font-semibold text-[var(--karya-text-muted)]"
-                              >
-                                إلغاء
-                              </button>
+
+                              {selectedCandidate && (() => {
+                                const targetPrice = Number(selectedCandidate.daily_price ?? 0);
+                                const targetDeposit = Number(selectedCandidate.deposit_amount ?? 0);
+                                const priceDelta = targetPrice - origDailyPrice;
+                                const depositDelta = targetDeposit - origDeposit;
+                                const hasMismatch = priceDelta !== 0 || depositDelta > 0;
+
+                                return (
+                                  <div className="space-y-2">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                                      <div className="rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] p-2.5 space-y-0.5">
+                                        <div className="text-[11px] font-bold text-[var(--karya-text-muted)]">
+                                          شروط الحجز الأصلي المثبتة
+                                        </div>
+                                        <div className="font-extrabold text-[var(--karya-primary)] font-mono-tabular">
+                                          {formatDH(origDailyPrice)}/يوم · ضمانة{' '}
+                                          {origDeposit === 0 ? '0 DH (بدون ضمانة)' : formatDH(origDeposit)}
+                                        </div>
+                                      </div>
+                                      <div className="rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] p-2.5 space-y-0.5">
+                                        <div className="text-[11px] font-bold text-[var(--karya-text-muted)]">
+                                          إعلان الوكالة البديلة ({selectedCandidate.agency_name})
+                                        </div>
+                                        <div className="font-extrabold text-[var(--karya-primary)] font-mono-tabular">
+                                          {formatDH(targetPrice)}/يوم · ضمانة{' '}
+                                          {targetDeposit === 0 ? '0 DH (بدون ضمانة)' : formatDH(targetDeposit)}
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    {hasMismatch ? (
+                                      <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 space-y-1">
+                                        <div className="font-extrabold flex items-center gap-1.5">
+                                          <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                                          <span>تنبيه اختلاف السعر أو الضمانة عن الحجز الأصلي</span>
+                                        </div>
+                                        <p className="text-[11px] leading-relaxed">
+                                          تبقى أرقام الحجز الأصلي مجمّدة في النظام ({formatDH(origDailyPrice)}/يوم · ضمانة{' '}
+                                          {formatDH(origDeposit)}) بينما يعرض البديل ({formatDH(targetPrice)}/يوم · ضمانة{' '}
+                                          {formatDH(targetDeposit)}). تأكد من موافقة الوكالة البديلة والعميل أو افتح الاسترجاع للعميل.
+                                        </p>
+                                      </div>
+                                    ) : (
+                                      <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 flex items-center gap-1.5">
+                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                        <span>
+                                          توافق كامل: السعر اليومي مطابق والضمانة مطابقة أو أيسر على العميل.
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+
+                              <label className="flex items-start gap-2 rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] p-2.5 text-xs font-semibold text-[var(--karya-primary)] cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={reassignConfirmed}
+                                  onChange={(e) => setReassignConfirmed(e.target.checked)}
+                                  className="mt-0.5 rounded border-[var(--karya-border)] text-[var(--karya-action)] focus:ring-[var(--karya-action)]"
+                                />
+                                <span>
+                                  أؤكد التواصل هاتفياً مع الوكالة البديلة (وقبولها بالسعر والضمانة المثبتين) ومع العميل (وموافقته على السيارة والموقع الجديدين).
+                                </span>
+                              </label>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="submit"
+                                  disabled={reassigning || !reassignConfirmed}
+                                  className="min-h-[40px] rounded-lg bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-50 text-white px-4 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                                >
+                                  {reassigning && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                  <span>تأكيد التحويل الآن</span>
+                                </button>
+                                {(b.status === 'payment_uploaded' || b.status === 'payment_verified') &&
+                                  !b.refund_allowed_by_admin && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleAllowRefund(b.id)}
+                                      className="min-h-[40px] rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-60 text-amber-950 px-3 py-2 text-xs font-bold transition-colors"
+                                    >
+                                      تفضيل الاسترجاع للعميل
+                                    </button>
+                                  )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReassignBookingId(null);
+                                    setReassignTargetCarId('');
+                                    setReassignConfirmed(false);
+                                  }}
+                                  className="min-h-[40px] rounded-lg border border-[var(--karya-border)] bg-[var(--karya-surface)] px-3 py-2 text-xs font-semibold text-[var(--karya-text-muted)]"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
                             </div>
                           )}
                         </form>

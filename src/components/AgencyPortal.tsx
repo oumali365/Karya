@@ -216,6 +216,21 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(() =>
     getCachedPlatformSettings(),
   );
+  const [fleetReminderAckAt, setFleetReminderAckAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!agency?.id) {
+      setFleetReminderAckAt(null);
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(`karya_agency_fleet_check_${agency.id}`);
+      const parsed = raw ? Number(raw) : NaN;
+      setFleetReminderAckAt(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
+    } catch {
+      setFleetReminderAckAt(null);
+    }
+  }, [agency?.id]);
 
   const loadMarketPool = async () => {
     if (!isSupabaseConfigured) {
@@ -721,6 +736,20 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
       (isSameDay(b.delivery_at) || isSameDay(b.created_at)),
   ).length;
   const availableCarsCount = cars.filter((c) => c.status === 'available').length;
+  const FLEET_REMINDER_INTERVAL_MS = 48 * 60 * 60 * 1000;
+  const showFleetFreshnessReminder =
+    availableCarsCount > 0 &&
+    (!fleetReminderAckAt || Date.now() - fleetReminderAckAt >= FLEET_REMINDER_INTERVAL_MS);
+
+  const handleAcknowledgeFleetFreshness = () => {
+    const now = Date.now();
+    setFleetReminderAckAt(now);
+    try {
+      window.localStorage.setItem(`karya_agency_fleet_check_${agency.id}`, String(now));
+    } catch {
+      // Ignore storage errors
+    }
+  };
   const totalPayoutExpected = bookings
     .filter((b) =>
       [
@@ -1001,6 +1030,35 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
           </div>
         )}
 
+        {showFleetFreshnessReminder && (view === 'dashboard' || view === 'cars') && (
+          <div className="rounded-xl bg-[var(--karya-action-soft)]/70 border border-[var(--karya-action)]/25 px-4 py-3 text-xs sm:text-sm text-[var(--karya-primary)] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Lightbulb className="w-4 h-4 text-[var(--karya-action)] shrink-0" aria-hidden="true" />
+              <span className="leading-relaxed font-semibold">
+                تذكير دوري: تأكد من تعطيل أي سيارة مؤجرة خارجياً لتفادي الرفض وحماية مؤشر الثقة لديك ({computedTrustScore}/100).
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {view !== 'cars' && (
+                <button
+                  type="button"
+                  onClick={() => selectView('cars')}
+                  className="min-h-[36px] rounded-lg border border-[var(--karya-action)]/35 bg-white hover:bg-[var(--karya-surface-muted)] text-[var(--karya-primary)] px-3 py-1.5 text-xs font-bold transition-colors"
+                >
+                  مراجعة الأسطول
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleAcknowledgeFleetFreshness}
+                className="min-h-[36px] rounded-lg bg-[var(--karya-primary)] hover:bg-[var(--karya-primary-hover)] text-white px-3 py-1.5 text-xs font-bold transition-colors"
+              >
+                أسطولي محدّث اليوم
+              </button>
+            </div>
+          </div>
+        )}
+
         {view === 'dashboard' && (
           <div className="space-y-5">
             {/* Welcoming Hero Section */}
@@ -1103,6 +1161,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
               agencyId={agency.id}
               agency={agency}
               bookings={actionRequiredBookings.slice(0, 8)}
+              cars={cars}
               settings={platformSettings}
               onRefresh={() => fetchAgencyData(true)}
               title="الطلبات والحجوزات الجارية"
@@ -1129,6 +1188,7 @@ export const AgencyPortal: React.FC<AgencyPortalProps> = ({ onGoToCustomer }) =>
             agencyId={agency.id}
             agency={agency}
             bookings={bookings}
+            cars={cars}
             settings={platformSettings}
             onRefresh={() => fetchAgencyData(true)}
           />
@@ -2757,18 +2817,36 @@ const AgencyFleetManager: React.FC<{
 /* ============================================================================
    3. BOOKINGS MANAGER (CLOUD SYNCED BY PHONE + PIN)
    ============================================================================ */
+function formatElapsedPendingAr(createdAt?: string | null): string {
+  if (!createdAt) return 'طلب حديث';
+  const createdMs = new Date(createdAt).getTime();
+  if (Number.isNaN(createdMs)) return 'طلب حديث';
+  const diffMinutes = Math.max(0, Math.floor((Date.now() - createdMs) / 60_000));
+  if (diffMinutes < 1) return 'منذ أقل من دقيقة';
+  if (diffMinutes < 60) return `منذ ${diffMinutes} دقيقة`;
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `منذ ${diffHours} ساعة`;
+  const diffDays = Math.floor(diffHours / 24);
+  return `منذ ${diffDays} يوم`;
+}
+
 const AgencyBookingsManager: React.FC<{
   agencyId: string;
   agency: AgencyProfile | null;
   bookings: AgencyBookingRecord[];
+  cars?: CarOffer[];
   settings: PlatformSettings;
   onRefresh: () => void;
   title?: string;
-}> = ({ agencyId, agency, bookings, settings, onRefresh, title = 'الحجوزات والطلبات الواردة' }) => {
+}> = ({ agencyId, agency, bookings, cars = [], settings, onRefresh, title = 'الحجوزات والطلبات الواردة' }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'prealert' | 'verified' | 'closed'>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [disputeOpenId, setDisputeOpenId] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
+  const [unavailableGuardBooking, setUnavailableGuardBooking] = useState<AgencyBookingRecord | null>(null);
+  const [disableCarOnUnavailable, setDisableCarOnUnavailable] = useState(true);
+  const unavailableModalRef = useRef<HTMLDivElement | null>(null);
+  const unavailableCloseRef = useRef<HTMLButtonElement | null>(null);
   const [handoverModal, setHandoverModal] = useState<{
     booking: AgencyBookingRecord;
     mode: 'deliver' | 'return';
@@ -2859,6 +2937,86 @@ const AgencyBookingsManager: React.FC<{
       onRefresh();
     } catch (err) {
       setActionErr(err instanceof Error ? err.message : 'تعذر إرسال رد الوكالة.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openUnavailableGuard = (booking: AgencyBookingRecord) => {
+    setActionErr(null);
+    const linkedCar = cars.find((c) => c.id === booking.agency_car_id);
+    setDisableCarOnUnavailable(!linkedCar || linkedCar.status === 'available');
+    setUnavailableGuardBooking(booking);
+  };
+
+  useModalAccessibility({
+    isOpen: Boolean(unavailableGuardBooking),
+    onClose: () => {
+      if (!unavailableGuardBooking || busyId !== unavailableGuardBooking.id) {
+        setUnavailableGuardBooking(null);
+      }
+    },
+    containerRef: unavailableModalRef,
+    initialFocusRef: unavailableCloseRef,
+    canClose: !unavailableGuardBooking || busyId !== unavailableGuardBooking.id,
+  });
+
+  const handleConfirmUnavailability = async (mode: 'unavailable' | 'reject') => {
+    if (!unavailableGuardBooking) return;
+    const booking = unavailableGuardBooking;
+    setBusyId(booking.id);
+    setActionErr(null);
+    try {
+      if (mode === 'unavailable') {
+        await agencyFetchJson('/api/agency/action', {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'respond_precheck',
+            payload: {
+              bookingId: booking.id,
+              ackStatus: 'unavailable',
+              note: 'الوكالة أبلغت عن عدم توفر السيارة',
+            },
+          }),
+        });
+      } else {
+        await agencyFetchJson('/api/agency/action', {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'reject_booking',
+            payload: {
+              bookingId: booking.id,
+            },
+          }),
+        });
+      }
+
+      const linkedCar = cars.find((c) => c.id === booking.agency_car_id);
+      if (
+        disableCarOnUnavailable &&
+        booking.agency_car_id &&
+        (!linkedCar || linkedCar.status === 'available')
+      ) {
+        try {
+          await agencyFetchJson('/api/agency/action', {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'update_car',
+              payload: {
+                carId: booking.agency_car_id,
+                status: 'unavailable',
+              },
+            }),
+          });
+        } catch {
+          // Non-fatal if car status update fails after booking precheck/rejection
+        }
+      }
+
+      setUnavailableGuardBooking(null);
+      onRefresh();
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'تعذر تنفيذ الإجراء.');
     } finally {
       setBusyId(null);
     }
@@ -3473,34 +3631,39 @@ const AgencyBookingsManager: React.FC<{
                           أبلغتَ بعدم التوفر — سيتم تحويل الطلب لوكالة أخرى
                         </div>
                       ) : (
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={busyId === b.id}
-                            onClick={() => handlePrecheck(b.id, 'available')}
-                            className="flex-1 min-h-[46px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-4 py-2.5 text-sm font-extrabold transition-colors flex items-center justify-center gap-2"
-                          >
-                            <Check className="w-4 h-4" />
-                            <span>السيارة متاحة</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === b.id}
-                            onClick={() => handlePrecheck(b.id, 'unavailable')}
-                            className="min-h-[46px] rounded-xl border border-red-200 bg-white hover:bg-red-50 disabled:opacity-60 text-red-700 px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors flex items-center justify-center gap-1.5"
-                          >
-                            <Ban className="w-4 h-4" />
-                            <span>غير متاحة</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === b.id}
-                            onClick={() => handleLifecycleAction('reject_booking', b.id)}
-                            className="min-h-[46px] rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] hover:bg-red-50 disabled:opacity-60 text-[var(--karya-text-muted)] hover:text-red-700 px-4 py-2.5 text-xs font-bold transition-colors"
-                          >
-                            اعتذار / رفض
-                          </button>
-                        </div>
+                        <>
+                          <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-bold text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                              <span>
+                                بانتظار تأكيد التوفر المسبق · {formatElapsedPendingAr(b.created_at)}
+                              </span>
+                            </span>
+                            <span className="text-[10.5px] font-semibold text-amber-800">
+                              ردّك المبكر يسرّع اعتماد الطلب
+                            </span>
+                          </div>
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busyId === b.id}
+                              onClick={() => handlePrecheck(b.id, 'available')}
+                              className="flex-1 min-h-[46px] rounded-xl bg-[var(--karya-action)] hover:bg-[var(--karya-action-hover)] disabled:opacity-60 text-white px-4 py-2.5 text-sm font-extrabold transition-colors flex items-center justify-center gap-2"
+                            >
+                              <Check className="w-4 h-4" />
+                              <span>السيارة متاحة</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === b.id}
+                              onClick={() => openUnavailableGuard(b)}
+                              className="min-h-[46px] rounded-xl border border-red-200 bg-white hover:bg-red-50 disabled:opacity-60 text-red-700 px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors flex items-center justify-center gap-1.5"
+                            >
+                              <Ban className="w-4 h-4" />
+                              <span>غير متاحة / اعتذار</span>
+                            </button>
+                          </div>
+                        </>
                       )}
                     </div>
                   )}
@@ -3520,7 +3683,7 @@ const AgencyBookingsManager: React.FC<{
                             تأكيد الحجز
                           </button>
                         )}
-                        {(b.status === 'payment_verified' || b.status === 'confirmed') && (
+                        {b.status === 'confirmed' && (
                           <button
                             type="button"
                             disabled={busyId === b.id}
@@ -3629,6 +3792,114 @@ const AgencyBookingsManager: React.FC<{
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Unavailability / Rejection Impact Guard Modal */}
+      {unavailableGuardBooking && (
+        <div
+          className="fixed inset-0 z-50 bg-[#173B57]/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unavailable-guard-modal-title"
+          onClick={() =>
+            busyId !== unavailableGuardBooking.id && setUnavailableGuardBooking(null)
+          }
+        >
+          <div
+            ref={unavailableModalRef}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[var(--karya-surface)] w-full sm:max-w-md rounded-t-2xl sm:rounded-xl border border-[var(--karya-border)] shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--karya-border)] pb-3">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-lg bg-red-50 text-red-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h3
+                    id="unavailable-guard-modal-title"
+                    className="text-sm sm:text-base font-extrabold text-[var(--karya-primary)]"
+                  >
+                    تأكيد عدم توفر السيارة ({unavailableGuardBooking.booking_code})
+                  </h3>
+                  <p className="text-[11px] text-[var(--karya-text-muted)]">
+                    {unavailableGuardBooking.car_brand} {unavailableGuardBooking.car_model}
+                  </p>
+                </div>
+              </div>
+              <button
+                ref={unavailableCloseRef}
+                type="button"
+                disabled={busyId === unavailableGuardBooking.id}
+                onClick={() => setUnavailableGuardBooking(null)}
+                aria-label="إغلاق"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--karya-text-muted)] hover:bg-[var(--karya-bg)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-950 leading-relaxed space-y-1">
+              <p className="font-extrabold">تنبيه الأثر على مؤشر الثقة (Trust Score):</p>
+              <p>
+                الإبلاغ عن عدم التوفر أو رفض الطلب يسجّل حالة عدم التزام ويخصم نقاطاً من مؤشر الثقة
+                (trust_score)، ما قد يؤثر على ترتيب ظهور سياراتك للعملاء.
+              </p>
+            </div>
+
+            {unavailableGuardBooking.agency_car_id && (
+              <label className="flex items-start gap-2.5 rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] p-3 text-xs font-bold text-[var(--karya-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={disableCarOnUnavailable}
+                  onChange={(e) => setDisableCarOnUnavailable(e.target.checked)}
+                  className="mt-0.5 rounded border-[var(--karya-border)] text-[var(--karya-action)] focus:ring-[var(--karya-action)]"
+                />
+                <span>
+                  تعطيل إعلان هذه السيارة مؤقتاً عن الظهور للعملاء الآن (إذا كانت مؤجرة خارجياً) لمنع تكرار الطلبات عليها.
+                </span>
+              </label>
+            )}
+
+            {actionErr && (
+              <div
+                role="alert"
+                className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700"
+              >
+                {actionErr}
+              </div>
+            )}
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                disabled={busyId === unavailableGuardBooking.id}
+                onClick={() => void handleConfirmUnavailability('unavailable')}
+                className="w-full min-h-[44px] rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white px-4 py-2.5 text-xs sm:text-sm font-extrabold transition-colors flex items-center justify-center gap-2"
+              >
+                <Ban className="w-4 h-4" />
+                <span>إبلاغ بعدم التوفر (السماح بتحويل الطلب لوكالة بديلة)</span>
+              </button>
+              <button
+                type="button"
+                disabled={busyId === unavailableGuardBooking.id}
+                onClick={() => void handleConfirmUnavailability('reject')}
+                className="w-full min-h-[42px] rounded-xl border border-red-200 bg-white hover:bg-red-50 disabled:opacity-60 text-red-700 px-4 py-2 text-xs font-bold transition-colors"
+              >
+                رفض الحجز نهائياً (استرداد للعميل)
+              </button>
+              <button
+                type="button"
+                disabled={busyId === unavailableGuardBooking.id}
+                onClick={() => setUnavailableGuardBooking(null)}
+                className="w-full min-h-[40px] rounded-xl border border-[var(--karya-border)] bg-[var(--karya-bg)] hover:bg-[var(--karya-surface-muted)] text-[var(--karya-text-muted)] px-4 py-2 text-xs font-bold transition-colors"
+              >
+                تراجع وإبقاء الطلب
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

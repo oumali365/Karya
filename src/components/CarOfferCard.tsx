@@ -166,10 +166,14 @@ export const CarOfferCard: React.FC<CarOfferCardProps> = ({
               )}
               <span className="truncate">{car.agency_name}</span>
               {car.agency_trusted_badge && (
-                <BadgeCheck
-                  className="w-3.5 h-3.5 text-[var(--karya-action)] shrink-0"
+                <span
+                  className="inline-flex items-center gap-1 rounded-md bg-[var(--karya-action-soft)] border border-[var(--karya-action)]/25 text-[var(--karya-primary)] px-1.5 py-0.5 text-[10px] font-extrabold shrink-0"
                   aria-label="وكالة موثوقة"
-                />
+                  title="وكالة ملتزمة بتحديث أسطولها وسرعة تأكيد الحجوزات"
+                >
+                  <BadgeCheck className="w-3 h-3 text-[var(--karya-action)] shrink-0" aria-hidden="true" />
+                  <span>التزام وتأكيد موثوق</span>
+                </span>
               )}
             </span>
 
